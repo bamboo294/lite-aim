@@ -538,42 +538,40 @@ impl Session {
             return events;
         }
 
-        // Auto-start round on first input
-        if self.state == RoundState::Ready {
-            let start_trigger = if self.mode.is_tracking() {
-                lmb_down
-            } else {
-                lmb_pressed
-            };
-            if start_trigger {
-                self.state = RoundState::Active;
-            }
-        }
-
-        // Move tracking targets gently only while active (keep visible and alive)
-        if self.mode.is_tracking() && self.state == RoundState::Active {
-            self.update_moving_targets(dt);
-        }
-
-        // Highlight target under crosshair for visual clarity in tracking modes
+        // Compute ray-sphere hit first so Ready only starts after the FIRST HIT
         let closest_hit = self
             .targets
             .iter()
             .enumerate()
-            .filter_map(|(idx, t)| ray_sphere_hit(ray_origin, ray_dir, t.pos, t.radius).map(|d| (idx, d)))
+            .filter_map(|(idx, t)| {
+                ray_sphere_hit(ray_origin, ray_dir, t.pos, t.radius).map(|d| (idx, d))
+            })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(idx, _)| idx);
 
-        if self.mode.is_tracking() {
-            if let Some(hit_idx) = closest_hit {
-                if lmb_down {
-                    self.targets[hit_idx].is_highlighted = true;
+        if self.state == RoundState::Ready {
+            if self.mode.is_tracking() {
+                if lmb_down && closest_hit.is_some() {
+                    self.state = RoundState::Active;
+                    // Register the opening on-target tick immediately
+                    self.track_tick_accum = TRACK_TICK_SECS;
                 }
+            } else if lmb_pressed && closest_hit.is_some() {
+                self.state = RoundState::Active;
+            } else {
+                // Pre-start misses do not start the timer or affect accuracy/score
+                return events;
             }
         }
 
         if self.state == RoundState::Active {
             if self.mode.is_tracking() {
+                if let Some(hit_idx) = closest_hit {
+                    if lmb_down {
+                        self.targets[hit_idx].is_highlighted = true;
+                    }
+                }
+
                 if lmb_down {
                     self.track_tick_accum += dt;
                     let on_target = closest_hit.is_some();
@@ -599,6 +597,9 @@ impl Session {
                     self.track_tick_accum = 0.0;
                     self.track_audio_accum = 0.0;
                 }
+
+                // Move tracking targets after scoring the frame's opening hit
+                self.update_moving_targets(dt);
             } else if lmb_pressed {
                 self.shots += 1;
                 if let Some(hit_idx) = closest_hit {
@@ -786,5 +787,58 @@ mod tests {
 
         check_track(TrainingMode::HorizontalMicroTracking, false);
         check_track(TrainingMode::FreeformMicroTracking, true);
+    }
+
+    #[test]
+    fn flick_prestart_misses_do_not_start_or_count() {
+        let mut session = Session::with_seed(TrainingMode::SquareMicroFlick, 101);
+        let origin = vec3(0.0, EYE_HEIGHT, 0.0);
+        // Aim far away from the target box
+        let miss_dir = vec3(0.0, 0.0, 1.0);
+
+        for _ in 0..5 {
+            let ev = session.update(0.25, origin, miss_dir, true, true);
+            assert!(!ev.hit);
+            assert!(!ev.miss);
+            assert_eq!(session.state, RoundState::Ready);
+            assert_eq!(session.time_remaining, ROUND_DURATION_SECS);
+            assert_eq!(session.shots, 0);
+            assert_eq!(session.hits, 0);
+            assert_eq!(session.score, 0);
+        }
+
+        // First real hit starts timer & counts cleanly at 100% accuracy
+        let hit_dir = (session.targets[0].pos - origin).normalize();
+        let ev = session.update(0.016, origin, hit_dir, true, true);
+        assert!(ev.hit);
+        assert_eq!(session.state, RoundState::Active);
+        assert_eq!(session.shots, 1);
+        assert_eq!(session.hits, 1);
+        assert_eq!(session.score, 100);
+        assert!((session.accuracy_pct() - 100.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn tracking_prestart_off_target_hold_does_not_start_or_count() {
+        let mut session = Session::with_seed(TrainingMode::HorizontalMicroTracking, 202);
+        let origin = vec3(0.0, EYE_HEIGHT, 0.0);
+        let miss_dir = vec3(0.0, 0.0, 1.0);
+
+        for _ in 0..10 {
+            let _ = session.update(0.1, origin, miss_dir, false, true);
+            assert_eq!(session.state, RoundState::Ready);
+            assert_eq!(session.time_remaining, ROUND_DURATION_SECS);
+            assert_eq!(session.shots, 0);
+            assert_eq!(session.hits, 0);
+            assert_eq!(session.score, 0);
+        }
+
+        // Moving crosshair onto target while holding LMB begins round & scores
+        let hit_dir = (session.targets[0].pos - origin).normalize();
+        let _ = session.update(0.016, origin, hit_dir, false, true);
+        assert_eq!(session.state, RoundState::Active);
+        assert!(session.hits >= 1);
+        assert!(session.shots >= 1);
+        assert!(session.score >= 10);
     }
 }

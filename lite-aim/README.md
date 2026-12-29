@@ -26,6 +26,9 @@
   3. `Gridshot` (lưới `5×4`, 3 mục tiêu vừa `r=0.42`)
   4. `Horizontal Micro-tracking` (1 mục tiêu **`~14.5 px` @ 1080p**, `r=0.095`, vùng ngang `12.7% W`, tick `100 Hz`)
   5. `Freeform Micro-tracking` (1 mục tiêu **`~14.5 px` @ 1080p**, `r=0.095`, vùng hộp `11.9% W × 12.0% H`, tick `100 Hz`)
+- **HUD tối giản & Fullscreen mặc định:** Khi đang tập chỉ hiển thị **Thời gian | Điểm | Độ chính xác** ở thanh nhỏ giữa trên cùng. Toàn bộ tùy chỉnh, thống kê và phím tắt nằm trong Menu (`ESC`).
+- **Start-on-First-Hit:** Mọi chế độ chỉ bắt đầu tính thời gian và điểm sau khi bắn trúng mục tiêu phát đầu tiên (bắn hụt trước khi bắt đầu không tính).
+- **Tùy chỉnh màu mục tiêu:** `Default` (Cyan) / `Yellow` / `Red` / `Purple` ngay trong Menu (`ESC`) hoặc phím `T`.
 - **Chế độ ngủ đông Eco Sleep (tiết kiệm RAM/CPU):**
   - Tự động kích hoạt khi `Alt+Tab`, bấm sang app khác, hoặc thu nhỏ cửa sổ (cũng có thể bấm nút **`Eco Sleep (H)`** hoặc phím `H` khi đang pause).
   - Ngừng hoàn toàn render 3D & simulation, trả lại timer hệ thống `1 ms`, ngủ `140 ms`/vòng (~0% CPU) và gọi `SetProcessWorkingSetSize` để Windows thu hồi RAM vật lý chưa dùng ngay lập tức; quay lại cửa sổ sẽ tỉnh dậy tức thì.
@@ -48,6 +51,7 @@
 | `Left` / `Right` | Giảm / tăng Mouse DPI (`±100`, để tính đúng `eDPI` & `cm/360`) |
 | `C` | Bật / tắt crosshair |
 | `Shift` + `C` | Đổi kiểu crosshair (`Dot` → `Cross` → `Dot+Cross`) |
+| `T` | Đổi màu mục tiêu (`Default` → `Yellow` → `Red` → `Purple`) |
 | `R` | Reset hiệp `60.0s` ngay lập tức |
 | `F` | Chuyển giới hạn FPS (`Uncapped` → `100` → `240`) |
 | `F11` | Bật / tắt Borderless Fullscreen |

@@ -12,6 +12,9 @@
   3. `Gridshot` (lưới `5×4`, 3 mục tiêu vừa `r=0.42`)
   4. `Horizontal Micro-tracking` (1 mục tiêu `r=0.095` / `~14.5 px`, tick `100 Hz`)
   5. `Freeform Micro-tracking` (1 mục tiêu `r=0.095` / `~14.5 px`, tick `100 Hz`)
+- **HUD siêu gọn & mặc định Fullscreen:** Khi đang tập chỉ hiển thị **Thời gian | Điểm | Độ chính xác**. Toàn bộ thông số (Sensitivity, DPI, `eDPI`, `cm/360`, FOV, FPS, Raw Input, màu mục tiêu, hướng dẫn phím tắt) nằm gọn trong Menu (`ESC`).
+- **Start-on-First-Hit:** Mọi bài tập chỉ bắt đầu tính thời gian và điểm sau khi bắn trúng mục tiêu phát đầu tiên; bắn hụt trước khi bắt đầu không bị tính.
+- **Tùy chỉnh màu mục tiêu:** Chọn nhanh **`Default` (Cyan) / `Yellow` / `Red` / `Purple`** trong Menu (`ESC`) hoặc phím `T`.
 - **Eco Sleep & thoát hẳn:** Tự ngủ đông khi `Alt+Tab`/thu nhỏ cửa sổ (hoặc bấm nút **`Eco Sleep (H)`**), giảm RAM vật lý (`WorkingSet`) từ `~217 MB` xuống `~12 MB` và CPU gần `0%`; quay lại cửa sổ tỉnh dậy tức thì. Nút **`Quit App (Q)`** / **`Ctrl+Q`** dừng toàn bộ tiến trình.
 - **Không cần asset ngoài:** Toàn bộ lưới 3D, icon, và âm thanh PCM WAV đều sinh trực tiếp trong code. Tự lưu `config.json` & `scores.json` cạnh `lite-aim.exe`.
 
@@ -29,6 +32,7 @@
 | `Up` / `Down` | Tăng / giảm Sensitivity (`±0.01`, `Shift` = `±0.05`) |
 | `Left` / `Right` | Giảm / tăng Mouse DPI (`±100`) |
 | `C` / `Shift+C` | Bật/tắt / đổi kiểu crosshair (`Dot` / `Cross` / `Dot+Cross`) |
+| `T` | Đổi màu mục tiêu (`Default` / `Yellow` / `Red` / `Purple`) |
 | `R` | Reset hiệp `60.0s` |
 | `F` | Chuyển giới hạn FPS (`Uncapped` / `100` / `240`) |
 | `F11` | Bật / tắt Borderless Fullscreen |

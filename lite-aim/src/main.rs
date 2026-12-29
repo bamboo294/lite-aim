@@ -22,7 +22,7 @@ use macroquad::prelude::{
 use audio::AudioBank;
 use camera::{valorant_vfov_rad, FpsCamera};
 use config::{AppConfig, SENS_STEP, SENS_STEP_FAST, TARGET_PLANE_Z};
-use hud::{draw_crosshair, draw_hibernating_overlay, draw_hud, hit_test_pause_buttons, PauseAction};
+use hud::{draw_crosshair, draw_hibernating_overlay, draw_hud, hit_test_pause_menu, PauseAction};
 use modes::{Session, TrainingMode};
 use raw_input::{
     center_cursor_in_active_window, is_window_focused, is_window_minimized, minimize_game_window,
@@ -274,11 +274,13 @@ fn pace_frame(frame_start: Instant, fps_limit: Option<u32>) {
 }
 
 fn window_conf() -> Conf {
+    let startup_cfg = AppConfig::load();
     Conf {
         window_title: "lite-aim v1.0.0".to_owned(),
         window_width: 1280,
         window_height: 720,
         window_resizable: true,
+        fullscreen: startup_cfg.fullscreen,
         high_dpi: true,
         sample_count: 0, // MSAA disabled by default for iGPU performance
         icon: Some(build_window_icon()),
@@ -295,9 +297,6 @@ async fn main() {
     let mut timer_guard = HighResTimerGuard::enable();
 
     let mut config = AppConfig::load();
-    if config.fullscreen {
-        set_fullscreen(true);
-    }
 
     let raw_input = RawInputEngine::start();
     let mut camera = FpsCamera::default();
@@ -314,8 +313,6 @@ async fn main() {
     center_cursor_in_active_window();
 
     let bg_color = Color::from_rgba(18, 21, 27, 255);
-    let target_cyan: [u8; 3] = [0, 229, 255];
-    let target_hot: [u8; 3] = [255, 140, 50];
 
     let mut last_frame = Instant::now();
     let mut smoothed_fps = 0.0f32;
@@ -403,12 +400,17 @@ async fn main() {
             }
             if is_mouse_button_pressed(MouseButton::Left) {
                 let (mx, my) = mouse_position();
-                match hit_test_pause_buttons(mx, my) {
+                match hit_test_pause_menu(mx, my) {
                     PauseAction::Quit => break,
                     PauseAction::Hibernate => {
                         minimize_game_window();
                     }
-                    PauseAction::Resume | PauseAction::None => {
+                    PauseAction::SetColor(color) => {
+                        config.target_color = color;
+                        config_dirty = true;
+                    }
+                    PauseAction::InsidePanel => {}
+                    PauseAction::Resume | PauseAction::Outside => {
                         cursor_locked = true;
                         raw_input.set_capture(true);
                         set_cursor_grab(true);
@@ -471,6 +473,12 @@ async fn main() {
             } else {
                 config.show_crosshair = !config.show_crosshair;
             }
+            config_dirty = true;
+        }
+
+        // Cycle target color (Default / Yellow / Red / Purple)
+        if is_key_pressed(KeyCode::T) {
+            config.target_color.cycle();
             config_dirty = true;
         }
 
@@ -566,11 +574,13 @@ async fn main() {
         set_camera(&cam_3d);
 
         draw_arena(session.mode);
+        let base_rgb = config.target_color.rgb();
+        let hit_rgb = config.target_color.tracking_hit_rgb();
         for target in &session.targets {
             let rgb = if target.is_highlighted {
-                target_hot
+                hit_rgb
             } else {
-                target_cyan
+                base_rgb
             };
             sphere.draw(target.pos, target.radius, rgb);
         }

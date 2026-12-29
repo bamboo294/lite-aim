@@ -76,6 +76,53 @@ impl CrosshairStyle {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum TargetColor {
+    #[default]
+    Default,
+    Yellow,
+    Red,
+    Purple,
+}
+
+impl TargetColor {
+    pub fn cycle(&mut self) {
+        *self = match self {
+            TargetColor::Default => TargetColor::Yellow,
+            TargetColor::Yellow => TargetColor::Red,
+            TargetColor::Red => TargetColor::Purple,
+            TargetColor::Purple => TargetColor::Default,
+        };
+    }
+
+    pub fn rgb(self) -> [u8; 3] {
+        match self {
+            TargetColor::Default => [0, 229, 255],
+            TargetColor::Yellow => [255, 225, 40],
+            TargetColor::Red => [255, 55, 65],
+            TargetColor::Purple => [185, 85, 255],
+        }
+    }
+
+    pub fn tracking_hit_rgb(self) -> [u8; 3] {
+        match self {
+            TargetColor::Default => [255, 145, 45],
+            TargetColor::Yellow => [110, 255, 140],
+            TargetColor::Red => [255, 225, 60],
+            TargetColor::Purple => [80, 255, 235],
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TargetColor::Default => "Default",
+            TargetColor::Yellow => "Yellow",
+            TargetColor::Red => "Red",
+            TargetColor::Purple => "Purple",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -84,6 +131,7 @@ pub struct AppConfig {
     pub mouse_dpi: u32,
     pub show_crosshair: bool,
     pub crosshair_style: CrosshairStyle,
+    pub target_color: TargetColor,
     pub fps_cap: FpsCap,
     pub fullscreen: bool,
     pub sound_enabled: bool,
@@ -97,8 +145,9 @@ impl Default for AppConfig {
             mouse_dpi: DEFAULT_MOUSE_DPI,
             show_crosshair: true,
             crosshair_style: CrosshairStyle::Dot,
+            target_color: TargetColor::Default,
             fps_cap: FpsCap::Uncapped,
-            fullscreen: false,
+            fullscreen: true,
             sound_enabled: true,
         }
     }
@@ -249,6 +298,19 @@ mod tests {
     fn config_roundtrip_sanitize_and_corrupt_fallback() {
         let path = unique_temp_path("roundtrip");
         let mut cfg = AppConfig::default();
+        assert!(cfg.fullscreen);
+        assert_eq!(cfg.target_color, TargetColor::Default);
+
+        cfg.target_color.cycle();
+        assert_eq!(cfg.target_color, TargetColor::Yellow);
+        cfg.target_color.cycle();
+        assert_eq!(cfg.target_color, TargetColor::Red);
+        cfg.target_color.cycle();
+        assert_eq!(cfg.target_color, TargetColor::Purple);
+        cfg.target_color.cycle();
+        assert_eq!(cfg.target_color, TargetColor::Default);
+        cfg.target_color = TargetColor::Purple;
+
         cfg.adjust_sensitivity(0.01);
         assert!((cfg.sensitivity - 0.36).abs() < 1e-5);
         cfg.adjust_sensitivity(0.004);
@@ -259,7 +321,7 @@ mod tests {
         assert_eq!(cfg.mouse_dpi, 1200);
         cfg.crosshair_style.cycle();
         cfg.fps_cap.cycle();
-        cfg.fullscreen = true;
+        cfg.fullscreen = false;
         cfg.sound_enabled = false;
 
         cfg.save_to(&path).expect("save config");
@@ -267,8 +329,9 @@ mod tests {
         assert!((loaded.sensitivity - 0.41).abs() < 1e-5);
         assert_eq!(loaded.mouse_dpi, 1200);
         assert_eq!(loaded.crosshair_style, CrosshairStyle::Cross);
+        assert_eq!(loaded.target_color, TargetColor::Purple);
         assert_eq!(loaded.fps_cap, FpsCap::Cap100);
-        assert!(loaded.fullscreen);
+        assert!(!loaded.fullscreen);
         assert!(!loaded.sound_enabled);
 
         // 3-decimal input rounds cleanly to 2 decimal places
