@@ -1,9 +1,8 @@
 # Rust build artifacts
 lite-aim/target/
 
-# Packaged / local binaries (distribute via GitHub Releases)
+# Packaged binaries (distribute via GitHub Releases)
 dist/
-/lite-aim.exe
 
 # Runtime user settings & score history
 config.json

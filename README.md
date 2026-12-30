@@ -2,6 +2,11 @@
 
 Ứng dụng luyện aim 3D siêu nhẹ bằng Rust cho Windows, tối ưu cho máy cấu hình yếu (iGPU), sử dụng **Sensitivity & FOV chuẩn Valorant**, **Win32 Raw Input (`WM_INPUT`) kiểu Aimlabs**, và chế độ ngủ đông **Eco Sleep** tiết kiệm RAM/CPU.
 
+## Tải về dùng ngay (Windows x64)
+
+- **Chạy trực tiếp (không cần giải nén):** [lite-aim.exe](https://github.com/bamboo294/lite-aim/releases/latest/download/lite-aim.exe) *(cũng có sẵn ngay ở thư mục gốc repo này)*
+- **Gói portable (.zip kèm README & SHA-256):** [lite-aim-v1.0.0-win64.zip](https://github.com/bamboo294/lite-aim/releases/latest/download/lite-aim-v1.0.0-win64.zip)
+
 ## Điểm nổi bật
 
 - **Win32 Raw Input kiểu Aimlabs (`lite-aim/src/raw_input.rs`):** Luồng message-only (`HWND_MESSAGE`) ưu tiên cao (`THREAD_PRIORITY_HIGHEST`), đọc `WM_INPUT` qua `GetRawInputData` (`RIM_TYPEMOUSE`), cộng dồn `AtomicI64` lock-free, ghim tâm chuột ẩn bằng `SetCursorPos`, bỏ qua hoàn toàn gia tốc chuột Windows & sai số DPI scaling.
