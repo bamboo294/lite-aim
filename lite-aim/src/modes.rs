@@ -11,10 +11,10 @@ const TRACK_AUDIO_INTERVAL_SECS: f32 = 0.10;
 const GRID_COLS: usize = 5;
 const GRID_ROWS: usize = 4;
 
-pub const PEEK_LANE_HALF_W: f32 = 1.90;
-pub const PEEK_TARGET_RADIUS: f32 = 0.085; // ~13.0 px diameter @ 1080p, 103° H-FOV
-pub const PEEK_WALL_Z: f32 = TARGET_PLANE_Z + 0.12; // -9.88, cleanly in front of target sphere front
-pub const PEEK_WALL_EDGE_X: f32 = PEEK_LANE_HALF_W * 0.988; // Exact camera sightline to ±PEEK_LANE_HALF_W
+pub const PEEK_LANE_HALF_W: f32 = 1.60;
+pub const PEEK_TARGET_RADIUS: f32 = 0.06; // ~9.2 px diameter @ 1080p, 103° H-FOV
+pub const PEEK_WALL_Z: f32 = TARGET_PLANE_Z + 0.10; // -9.90, cleanly in front of target sphere front
+pub const PEEK_WALL_EDGE_X: f32 = PEEK_LANE_HALF_W * 0.990; // Exact camera sightline to ±PEEK_LANE_HALF_W
 
 /// Tiny zero-dependency `xorshift64*` PRNG.
 #[derive(Debug, Clone)]
@@ -242,12 +242,7 @@ fn peek_x(dir: f32, dist_from_wall: f32) -> f32 {
 
 #[inline]
 fn peek_hidden_x(dir: f32) -> f32 {
-    peek_x(dir, -(PEEK_TARGET_RADIUS + 0.05))
-}
-
-#[inline]
-fn peek_far_hidden_x(dir: f32) -> f32 {
-    peek_x(dir, PEEK_LANE_HALF_W * 2.0 + PEEK_TARGET_RADIUS + 0.05)
+    peek_x(dir, -(PEEK_TARGET_RADIUS + 0.04))
 }
 
 /// Checks if a camera ray hits either solid cover wall at `z = PEEK_WALL_Z`
@@ -391,7 +386,7 @@ impl Session {
                 let dir = self.mode.peek_direction();
                 // Place starter target visibly beside the active peek edge so first hit starts the run
                 self.targets.push(Target {
-                    pos: vec3(peek_x(dir, 0.38), EYE_HEIGHT, TARGET_PLANE_Z),
+                    pos: vec3(peek_x(dir, 0.28), EYE_HEIGHT, TARGET_PLANE_Z),
                     radius: PEEK_TARGET_RADIUS,
                     vel: Vec2::ZERO,
                     desired_vel: Vec2::ZERO,
@@ -412,25 +407,22 @@ impl Session {
         self.peek_plan = Some(self.build_random_peek_plan(dir));
     }
 
-    /// Generates one of 7 authentic tactical FPS peek patterns.
+    /// Generates one of 7 realistic long-range Valorant peek patterns.
+    ///
+    /// At `z = -10.0 m`, angular velocity is capped at `11.0°–13.5°/s` (`1.95–2.38 m/s`)
+    /// for peak Ferrari wide swings, matching long-distance Valorant engagements.
     fn build_random_peek_plan(&mut self, dir: f32) -> PeekPlan {
         let hidden = peek_hidden_x(dir);
-        let far_hidden = peek_far_hidden_x(dir);
         let wait_timer = self.rng.gen_range(0.30, 1.05);
 
         let pattern = self.rng.gen_usize(7);
         let (steps, punish_on_finish) = match pattern {
-            // 1. Full Cross: sprints across the entire lane from cover wall to opposite wall
+            // 0. Shoulder / Info Jiggle Peek: peeks partially/tightly out then ducks back behind wall
             0 => {
-                let speed = self.rng.gen_range(2.8, 4.6);
-                (vec![PeekStep::MoveTo { target_x: far_hidden, speed }], false)
-            }
-            // 2. Shoulder / Info Jiggle Peek: peeks partially/tightly out then ducks back behind wall
-            1 => {
-                let out_dist = self.rng.gen_range(0.14, 0.38);
-                let out_speed = self.rng.gen_range(3.0, 4.2);
-                let hold = self.rng.gen_range(0.03, 0.09);
-                let back_speed = self.rng.gen_range(3.2, 4.4);
+                let out_dist = self.rng.gen_range(0.09, 0.24);
+                let out_speed = self.rng.gen_range(1.55, 1.90);
+                let hold = self.rng.gen_range(0.03, 0.08);
+                let back_speed = self.rng.gen_range(1.60, 1.95);
                 (
                     vec![
                         PeekStep::MoveTo {
@@ -446,15 +438,15 @@ impl Session {
                     false,
                 )
             }
-            // 3. Bait Jiggle -> Wide Swing: fakes a shoulder peek, pauses, then swings wide & stops
-            2 => {
-                let jiggle_dist = self.rng.gen_range(0.12, 0.28);
-                let jiggle_out = self.rng.gen_range(3.2, 4.2);
-                let jiggle_back = self.rng.gen_range(3.4, 4.4);
-                let pause = self.rng.gen_range(0.14, 0.32);
-                let swing_dist = self.rng.gen_range(0.90, 2.10);
-                let swing_speed = self.rng.gen_range(3.2, 4.5);
-                let hold = self.rng.gen_range(0.26, 0.48);
+            // 1. Bait Jiggle -> Swing: fakes a shoulder peek, pauses, then swings & stops
+            1 => {
+                let jiggle_dist = self.rng.gen_range(0.09, 0.20);
+                let jiggle_out = self.rng.gen_range(1.60, 1.95);
+                let jiggle_back = self.rng.gen_range(1.65, 2.00);
+                let pause = self.rng.gen_range(0.16, 0.34);
+                let swing_dist = self.rng.gen_range(0.55, 1.25);
+                let swing_speed = self.rng.gen_range(1.85, 2.25);
+                let hold = self.rng.gen_range(0.28, 0.48);
                 (
                     vec![
                         PeekStep::MoveTo {
@@ -475,10 +467,10 @@ impl Session {
                     true,
                 )
             }
-            // 4. Counter-Strafe Peek & Stop: swings out, dead-stops to shoot; disappears if too slow
-            3 => {
-                let stop_dist = self.rng.gen_range(0.32, 1.35);
-                let speed = self.rng.gen_range(2.6, 3.7);
+            // 2. Counter-Strafe Peek & Stop: swings out, dead-stops to shoot; disappears if too slow
+            2 => {
+                let stop_dist = self.rng.gen_range(0.22, 0.85);
+                let speed = self.rng.gen_range(1.50, 1.90);
                 let hold = self.rng.gen_range(0.28, 0.52);
                 (
                     vec![
@@ -491,30 +483,15 @@ impl Session {
                     true,
                 )
             }
-            // 5. Stutter / Slice-the-Pie Peek: peeks, pauses briefly, then continues wider or crosses
-            4 => {
-                let d1 = self.rng.gen_range(0.30, 0.75);
-                let s1 = self.rng.gen_range(2.5, 3.5);
+            // 3. Stutter / Slice-the-Pie Peek: peeks, pauses briefly, then steps wider or retreats
+            3 => {
+                let d1 = self.rng.gen_range(0.22, 0.50);
+                let s1 = self.rng.gen_range(1.40, 1.80);
                 let h1 = self.rng.gen_range(0.18, 0.36);
-                let s2 = self.rng.gen_range(2.8, 4.0);
                 if self.rng.next_f32() < 0.5 {
-                    (
-                        vec![
-                            PeekStep::MoveTo {
-                                target_x: peek_x(dir, d1),
-                                speed: s1,
-                            },
-                            PeekStep::Hold { remaining: h1 },
-                            PeekStep::MoveTo {
-                                target_x: far_hidden,
-                                speed: s2,
-                            },
-                        ],
-                        false,
-                    )
-                } else {
-                    let d2 = self.rng.gen_range(1.45, 2.80);
-                    let h2 = self.rng.gen_range(0.22, 0.40);
+                    let d2 = self.rng.gen_range(0.75, 1.45);
+                    let s2 = self.rng.gen_range(1.60, 2.05);
+                    let h2 = self.rng.gen_range(0.24, 0.42);
                     (
                         vec![
                             PeekStep::MoveTo {
@@ -530,14 +507,30 @@ impl Session {
                         ],
                         true,
                     )
+                } else {
+                    let back_speed = self.rng.gen_range(1.55, 1.90);
+                    (
+                        vec![
+                            PeekStep::MoveTo {
+                                target_x: peek_x(dir, d1),
+                                speed: s1,
+                            },
+                            PeekStep::Hold { remaining: h1 },
+                            PeekStep::MoveTo {
+                                target_x: hidden,
+                                speed: back_speed,
+                            },
+                        ],
+                        false,
+                    )
                 }
             }
-            // 6. Silent Shift-Walk Peek: creeps out slowly, holds, then retreats behind wall
-            5 => {
-                let walk_dist = self.rng.gen_range(0.45, 1.40);
-                let walk_speed = self.rng.gen_range(1.0, 1.55);
+            // 4. Silent Shift-Walk Peek: creeps out slowly (~4.8°–6.7°/s), holds, then retreats
+            4 => {
+                let walk_dist = self.rng.gen_range(0.28, 0.85);
+                let walk_speed = self.rng.gen_range(0.85, 1.18);
                 let hold = self.rng.gen_range(0.30, 0.52);
-                let back_speed = self.rng.gen_range(2.8, 3.6);
+                let back_speed = self.rng.gen_range(1.55, 1.90);
                 (
                     vec![
                         PeekStep::MoveTo {
@@ -553,14 +546,43 @@ impl Session {
                     false,
                 )
             }
-            // 7. Ferrari Wide Swing + Micro-Counterstrafe
-            _ => {
-                let d1 = self.rng.gen_range(1.50, 2.75);
-                let s1 = self.rng.gen_range(3.9, 5.1);
+            // 5. Ferrari Wide Swing + Micro-Strafe (peak 11.0°–13.5°/s => 1.95–2.38 m/s)
+            5 => {
+                let d1 = self.rng.gen_range(0.95, 1.75);
+                let s1 = self.rng.gen_range(1.95, 2.38);
                 let h1 = self.rng.gen_range(0.24, 0.42);
-                let d2 = self.rng.gen_range(1.10, 2.20);
-                let s2 = self.rng.gen_range(2.8, 3.8);
-                let h2 = self.rng.gen_range(0.20, 0.36);
+                let d2 = (d1 - self.rng.gen_range(0.18, 0.38)).max(0.20);
+                let s2 = self.rng.gen_range(1.50, 1.85);
+                let h2 = self.rng.gen_range(0.22, 0.38);
+                (
+                    vec![
+                        PeekStep::MoveTo {
+                            target_x: peek_x(dir, d1),
+                            speed: s1,
+                        },
+                        PeekStep::Hold { remaining: h1 },
+                        PeekStep::MoveTo {
+                            target_x: peek_x(dir, d2),
+                            speed: s2,
+                        },
+                        PeekStep::Hold { remaining: h2 },
+                    ],
+                    true,
+                )
+            }
+            // 6. A-D Counter-Strafe Duel: peeks out, stops, counter-strafes left/right, holds
+            _ => {
+                let d1 = self.rng.gen_range(0.35, 0.90);
+                let s1 = self.rng.gen_range(1.65, 2.05);
+                let h1 = self.rng.gen_range(0.18, 0.30);
+                let shift = self.rng.gen_range(0.25, 0.55);
+                let d2 = if self.rng.next_f32() < 0.5 {
+                    (d1 + shift).min(1.55)
+                } else {
+                    (d1 - shift).max(0.18)
+                };
+                let s2 = self.rng.gen_range(1.60, 1.95);
+                let h2 = self.rng.gen_range(0.22, 0.38);
                 (
                     vec![
                         PeekStep::MoveTo {
@@ -1035,6 +1057,8 @@ mod tests {
         for mode in [
             TrainingMode::SquareMicroFlick,
             TrainingMode::HorizontalHeadshotFlick,
+            TrainingMode::AngleHoldLeft,
+            TrainingMode::AngleHoldRight,
         ] {
             let session = Session::with_seed(mode, 1);
             assert!((session.targets[0].radius - 0.06).abs() < 1e-6);
@@ -1060,19 +1084,14 @@ mod tests {
             TrainingMode::AngleHoldLeft,
             TrainingMode::AngleHoldRight,
         ] {
-            let session = Session::with_seed(mode, 1);
-            let diam_px = session.targets[0].radius * 2.0 * px_per_m;
-            assert!(
-                (10.0..=15.0).contains(&diam_px),
-                "{:?} diameter {:.2}px outside 10..=15px",
-                mode,
-                diam_px
-            );
-
             let (min_b, max_b) = mode.arena_bounds();
             let w_ratio = (max_b.x - min_b.x) / visible_w;
             assert!((0.10..=0.20).contains(&w_ratio));
         }
+
+        let track = Session::with_seed(TrainingMode::HorizontalMicroTracking, 1);
+        let track_diam_px = track.targets[0].radius * 2.0 * px_per_m;
+        assert!((10.0..=15.0).contains(&track_diam_px));
     }
 
     #[test]
@@ -1142,5 +1161,60 @@ mod tests {
         // Symmetric check for right peek starter position
         let right = Session::with_seed(TrainingMode::AngleHoldRight, 404);
         assert!(right.targets[0].pos.x > 0.0 && right.targets[0].pos.x < PEEK_LANE_HALF_W);
+    }
+
+    #[test]
+    fn angle_hold_speeds_respect_valorant_angular_velocity_cap() {
+        let dist = TARGET_PLANE_Z.abs();
+        let mut saw_slow_walk = false;
+        let mut saw_ferrari_peak = false;
+
+        for mode in [TrainingMode::AngleHoldLeft, TrainingMode::AngleHoldRight] {
+            let dir = mode.peek_direction();
+            let mut session = Session::with_seed(mode, 9001);
+
+            for _ in 0..250 {
+                let plan = session.build_random_peek_plan(dir);
+                for step in plan.steps {
+                    if let PeekStep::MoveTo { target_x, speed } = step {
+                        // Must never exceed ~13.5 deg/s (2.38 m/s at z = -10.0)
+                        assert!(
+                            speed <= 2.38 + 1e-5,
+                            "peek speed {speed:.3} m/s exceeds 2.38 m/s cap"
+                        );
+                        let deg_per_sec = (speed / dist).atan().to_degrees();
+                        assert!(
+                            deg_per_sec <= 13.5 + 0.1,
+                            "angular speed {deg_per_sec:.2}°/s exceeds 13.5°/s"
+                        );
+                        if deg_per_sec < 7.5 {
+                            saw_slow_walk = true;
+                        }
+                        if (11.0..=13.6).contains(&deg_per_sec) {
+                            saw_ferrari_peak = true;
+                        }
+
+                        // No full-cross: target never crosses past the opposite wall
+                        if dir > 0.0 {
+                            assert!(
+                                target_x < PEEK_LANE_HALF_W,
+                                "left peek crossed far wall: {target_x}"
+                            );
+                        } else {
+                            assert!(
+                                target_x > -PEEK_LANE_HALF_W,
+                                "right peek crossed far wall: {target_x}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        assert!(saw_slow_walk, "expected slow shift-walk peeks (<7.5°/s)");
+        assert!(
+            saw_ferrari_peak,
+            "expected Ferrari wide swings inside 11.0°–13.5°/s"
+        );
     }
 }

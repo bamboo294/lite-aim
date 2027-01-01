@@ -25,7 +25,7 @@ Xem [hướng dẫn chỉnh tâm](lite-aim/README.md#tùy-chỉnh-tâm-và-true-
   2. `Horizontal Headshot Flick` (3 mục tiêu `r=0.06` / `~9.2 px` @ 1080p, cố định `Y=1.7`)
   3. `Gridshot` (lưới `5×4`, 3 mục tiêu vừa `r=0.42`)
   4. `Horizontal Micro-tracking` (1 mục tiêu `r=0.095` / `~14.5 px`, click 1 lần trúng mục tiêu để bắt đầu rồi rê giữ tâm liên tục không cần giữ chuột, tick `100 Hz`)
-  5. `Angle Hold - Left Peek` (kê góc địch dạt từ vách trái — viền trái sáng, mục tiêu lộ dần từ sau vách che thật với Z-buffer & occlusion tia đạn, đa dạng kiểu dạt: chạy cắt ngang, jiggle lấy info, nhử jiggle rồi dạt rộng, dạt dừng bắn rồi biến mất nếu phản ứng chậm, bước nhấp, đi bộ shift, Ferrari wide swing)
+  5. `Angle Hold - Left Peek` (kê góc địch dạt từ vách trái — viền trái sáng, mục tiêu `r=0.06` / `~9.2 px` @ 1080p lộ dần từ sau vách che thật với Z-buffer & occlusion tia đạn, vận tốc góc chuẩn tầm xa Valorant tối đa `~11°–13.5°/s`; 7 kiểu dạt: jiggle lấy info, nhử jiggle rồi swing, dạt dừng bắn rồi biến mất nếu phản ứng chậm, bước nhấp slice-the-pie, đi bộ shift chậm `4.8°–6.7°/s`, Ferrari wide swing + micro-strafe, A-D counter-strafe duel)
   6. `Angle Hold - Right Peek` (kê góc địch dạt từ vách phải — viền phải sáng, đối xứng với bài 5)
 - **HUD siêu gọn & mặc định Fullscreen:** Khi đang tập chỉ hiển thị **Thời gian | Điểm | Độ chính xác**. Toàn bộ thông số (Sensitivity, DPI, `eDPI`, `cm/360`, FOV, FPS, Raw Input, màu mục tiêu, hướng dẫn phím tắt) nằm gọn trong Menu (`ESC`).
 - **Start-on-First-Hit:** Mọi bài tập chỉ bắt đầu tính thời gian và điểm sau khi bắn trúng mục tiêu phát đầu tiên; bắn hụt trước khi bắt đầu không bị tính.

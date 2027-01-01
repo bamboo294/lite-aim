@@ -36,7 +36,7 @@ Lite Aim chỉ dùng phần Primary tĩnh. Mã có ADS hoặc Sniper vẫn dán 
   2. `Horizontal Headshot Flick` (3 mục tiêu **`r=0.06` / `~9.2 px` @ 1080p**, vùng ngang `15.1% W`, cố định `Y=1.7`)
   3. `Gridshot` (lưới `5×4`, 3 mục tiêu vừa `r=0.42`)
   4. `Horizontal Micro-tracking` (1 mục tiêu **`~14.5 px` @ 1080p**, `r=0.095`, vùng ngang `12.7% W`; click 1 lần trúng mục tiêu để bắt đầu rồi chỉ cần giữ tâm trên mục tiêu liên tục, không cần giữ chuột, tick `100 Hz`)
-  5. `Angle Hold - Left Peek` (kê góc địch dạt từ vách trái — viền trái sáng, mục tiêu **`r=0.085` / `~13.0 px` @ 1080p** lộ từng phần từ sau vách che, tia đạn bị chắn bởi vách; đa dạng kiểu dạt: chạy cắt ngang, jiggle lấy info, nhử jiggle rồi dạt rộng, dạt dừng bắn rồi biến mất nếu phản ứng chậm, bước nhấp, đi bộ shift, Ferrari wide swing)
+  5. `Angle Hold - Left Peek` (kê góc địch dạt từ vách trái — viền trái sáng, mục tiêu **`r=0.06` / `~9.2 px` @ 1080p** lộ từng phần từ sau vách che, tia đạn bị chắn bởi vách, vận tốc góc chuẩn tầm xa Valorant tối đa `~11°–13.5°/s`; 7 kiểu dạt: jiggle lấy info, nhử jiggle rồi swing, dạt dừng bắn rồi biến mất nếu phản ứng chậm, bước nhấp slice-the-pie, đi bộ shift chậm `4.8°–6.7°/s`, Ferrari wide swing + micro-strafe, A-D counter-strafe duel)
   6. `Angle Hold - Right Peek` (kê góc địch dạt từ vách phải — viền phải sáng, đối xứng với bài 5)
 - **HUD tối giản & Fullscreen mặc định:** Khi đang tập chỉ hiển thị **Thời gian | Điểm | Độ chính xác** ở thanh nhỏ giữa trên cùng. Toàn bộ tùy chỉnh, thống kê và phím tắt nằm trong Menu (`ESC`).
 - **Start-on-First-Hit:** Mọi chế độ chỉ bắt đầu tính thời gian và điểm sau khi bắn trúng mục tiêu phát đầu tiên (bắn hụt trước khi bắt đầu không tính).
