@@ -32,7 +32,7 @@ use camera::FpsCamera;
 use config::{AppConfig, SENS_STEP, SENS_STEP_FAST, TARGET_PLANE_Z};
 use editor::Editor;
 use hud::{draw_crosshair, draw_hibernating_overlay, draw_hud, hit_test_pause_menu, PauseAction};
-use modes::{Session, TrainingMode};
+use modes::{Session, TrainingMode, PEEK_WALL_EDGE_X, PEEK_WALL_Z};
 use raw_input::{
     center_cursor_in_active_window, is_window_focused, is_window_minimized, minimize_game_window,
     trim_process_working_set, RawInputEngine,
@@ -218,6 +218,99 @@ impl SphereRenderer {
     }
 }
 
+fn draw_quad_3d(v0: Vec3, v1: Vec3, v2: Vec3, v3: Vec3, color: Color) {
+    let uv = vec2(0.0, 0.0);
+    let mesh = Mesh {
+        vertices: vec![
+            Vertex::new2(v0, uv, color),
+            Vertex::new2(v1, uv, color),
+            Vertex::new2(v2, uv, color),
+            Vertex::new2(v3, uv, color),
+        ],
+        indices: vec![0, 1, 2, 0, 2, 3],
+        texture: None,
+    };
+    draw_mesh(&mesh);
+}
+
+fn draw_peek_cover_walls(mode: TrainingMode) {
+    let wall_col = Color::from_rgba(26, 32, 42, 255);
+    let panel_line = Color::from_rgba(38, 47, 60, 255);
+    let edge_x = PEEK_WALL_EDGE_X;
+    let z = PEEK_WALL_Z;
+    let line_z = z + 0.005;
+
+    // Solid left and right cover walls (Z-buffer clips peeking spheres cleanly per pixel)
+    draw_quad_3d(
+        vec3(-8.0, 0.0, z),
+        vec3(-edge_x, 0.0, z),
+        vec3(-edge_x, 5.0, z),
+        vec3(-8.0, 5.0, z),
+        wall_col,
+    );
+    draw_quad_3d(
+        vec3(edge_x, 0.0, z),
+        vec3(8.0, 0.0, z),
+        vec3(8.0, 5.0, z),
+        vec3(edge_x, 5.0, z),
+        wall_col,
+    );
+
+    // Subtle vertical panel lines on walls for depth cues
+    for x in [-7.0_f32, -6.0, -5.0, -4.0, -3.0, 3.0, 4.0, 5.0, 6.0, 7.0] {
+        if x.abs() > edge_x + 0.1 {
+            draw_line_3d(vec3(x, 0.0, line_z), vec3(x, 5.0, line_z), panel_line);
+        }
+    }
+
+    // Muted frame on top, bottom, and opposite wall edge; bright glowing edge on active peek wall
+    let (min_b, max_b) = mode.arena_bounds();
+    let pad = 0.14;
+    let y0 = min_b.y - pad;
+    let y1 = max_b.y + pad;
+    let muted = Color::from_rgba(65, 82, 102, 200);
+    let wall_trim = Color::from_rgba(52, 66, 84, 210);
+    let bright_core = Color::from_rgba(170, 250, 255, 255);
+    let bright_glow = Color::from_rgba(0, 225, 255, 200);
+
+    // Horizontal spawn-box borders
+    draw_line_3d(vec3(-edge_x, y0, line_z), vec3(edge_x, y0, line_z), muted);
+    draw_line_3d(vec3(-edge_x, y1, line_z), vec3(edge_x, y1, line_z), muted);
+
+    // Subtle full-height corners
+    draw_line_3d(vec3(-edge_x, 0.0, line_z), vec3(-edge_x, 5.0, line_z), wall_trim);
+    draw_line_3d(vec3(edge_x, 0.0, line_z), vec3(edge_x, 5.0, line_z), wall_trim);
+
+    let active_x = if mode == TrainingMode::AngleHoldLeft {
+        -edge_x
+    } else {
+        edge_x
+    };
+    let strip_dir = if mode == TrainingMode::AngleHoldLeft {
+        -1.0
+    } else {
+        1.0
+    };
+    let strip_z = z + 0.008;
+
+    // Bright peek-side accent strip on the active cover corner
+    draw_quad_3d(
+        vec3(active_x, y0, strip_z),
+        vec3(active_x + strip_dir * 0.032, y0, strip_z),
+        vec3(active_x + strip_dir * 0.032, y1, strip_z),
+        vec3(active_x, y1, strip_z),
+        bright_core,
+    );
+    draw_quad_3d(
+        vec3(active_x + strip_dir * 0.032, y0, strip_z),
+        vec3(active_x + strip_dir * 0.075, y0, strip_z),
+        vec3(active_x + strip_dir * 0.075, y1, strip_z),
+        vec3(active_x + strip_dir * 0.032, y1, strip_z),
+        bright_glow,
+    );
+    draw_line_3d(vec3(active_x, 0.0, strip_z), vec3(active_x, 5.0, strip_z), bright_glow);
+}
+
 fn draw_arena(mode: TrainingMode) {
     let floor_line = Color::from_rgba(38, 46, 58, 255);
     let wall_line = Color::from_rgba(34, 42, 54, 255);
@@ -250,6 +343,11 @@ fn draw_arena(mode: TrainingMode) {
     draw_line_3d(vec3(-8.0, 5.0, wall_z), vec3(8.0, 5.0, wall_z), axis_line);
     draw_line_3d(vec3(-8.0, 0.0, wall_z), vec3(-8.0, 5.0, wall_z), axis_line);
     draw_line_3d(vec3(8.0, 0.0, wall_z), vec3(8.0, 5.0, wall_z), axis_line);
+
+    if mode.is_angle_hold() {
+        draw_peek_cover_walls(mode);
+        return;
+    }
 
     let (min_b, max_b) = mode.arena_bounds();
     let bz = TARGET_PLANE_Z - 0.05;
@@ -476,13 +574,14 @@ async fn main() {
 
         let shift_held = is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
 
-        // Mode hotkeys (1-5)
+        // Mode hotkeys (1-6)
         let mode_keys = [
             KeyCode::Key1,
             KeyCode::Key2,
             KeyCode::Key3,
             KeyCode::Key4,
             KeyCode::Key5,
+            KeyCode::Key6,
         ];
         for (idx, key) in mode_keys.iter().enumerate() {
             if is_key_pressed(*key) {

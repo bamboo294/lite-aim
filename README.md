@@ -20,12 +20,13 @@ Xem [hướng dẫn chỉnh tâm](lite-aim/README.md#tùy-chỉnh-tâm-và-true-
 
 - **Win32 Raw Input kiểu Aimlabs (`lite-aim/src/raw_input.rs`):** Luồng message-only (`HWND_MESSAGE`) ưu tiên cao (`THREAD_PRIORITY_HIGHEST`), đọc `WM_INPUT` qua `GetRawInputData` (`RIM_TYPEMOUSE`), cộng dồn `AtomicI64` lock-free, ghim tâm chuột ẩn bằng `SetCursorPos`, bỏ qua hoàn toàn gia tốc chuột Windows & sai số DPI scaling.
 - **Scale Sensitivity & FOV chuẩn Valorant:** `0.07` deg/count (`f64`), tối đa 2 chữ số thập phân (`0.01` – `10.00`), tính live `eDPI` & `cm/360`; `103°` H-FOV (`16:9` → `70.53°` V-FOV), `high_dpi: true`.
-- **5 chế độ tập luyện (60s/hiệp):**
+- **6 chế độ tập luyện (60s/hiệp):**
   1. `Square Micro-flick` (3 mục tiêu `r=0.06` / `~9.2 px` @ 1080p, vùng `0.86 × 0.86 m`)
   2. `Horizontal Headshot Flick` (3 mục tiêu `r=0.06` / `~9.2 px` @ 1080p, cố định `Y=1.7`)
   3. `Gridshot` (lưới `5×4`, 3 mục tiêu vừa `r=0.42`)
-  4. `Horizontal Micro-tracking` (1 mục tiêu `r=0.095` / `~14.5 px`, tick `100 Hz`)
-  5. `Freeform Micro-tracking` (1 mục tiêu `r=0.095` / `~14.5 px`, tick `100 Hz`)
+  4. `Horizontal Micro-tracking` (1 mục tiêu `r=0.095` / `~14.5 px`, click 1 lần trúng mục tiêu để bắt đầu rồi rê giữ tâm liên tục không cần giữ chuột, tick `100 Hz`)
+  5. `Angle Hold - Left Peek` (kê góc địch dạt từ vách trái — viền trái sáng, mục tiêu lộ dần từ sau vách che thật với Z-buffer & occlusion tia đạn, đa dạng kiểu dạt: chạy cắt ngang, jiggle lấy info, nhử jiggle rồi dạt rộng, dạt dừng bắn rồi biến mất nếu phản ứng chậm, bước nhấp, đi bộ shift, Ferrari wide swing)
+  6. `Angle Hold - Right Peek` (kê góc địch dạt từ vách phải — viền phải sáng, đối xứng với bài 5)
 - **HUD siêu gọn & mặc định Fullscreen:** Khi đang tập chỉ hiển thị **Thời gian | Điểm | Độ chính xác**. Toàn bộ thông số (Sensitivity, DPI, `eDPI`, `cm/360`, FOV, FPS, Raw Input, màu mục tiêu, hướng dẫn phím tắt) nằm gọn trong Menu (`ESC`).
 - **Start-on-First-Hit:** Mọi bài tập chỉ bắt đầu tính thời gian và điểm sau khi bắn trúng mục tiêu phát đầu tiên; bắn hụt trước khi bắt đầu không bị tính.
 - **Tùy chỉnh màu mục tiêu:** Chọn nhanh **`Default` (Cyan) / `Yellow` / `Red` / `Purple`** trong Menu (`ESC`) hoặc phím `T`.
@@ -42,7 +43,7 @@ Xem [hướng dẫn chỉnh tâm](lite-aim/README.md#tùy-chỉnh-tâm-và-true-
 
 | Phím | Chức năng |
 |---|---|
-| `1` – `5` | Chuyển nhanh 5 mode |
+| `1` – `6` | Chuyển nhanh 6 mode |
 | `Up` / `Down` | Tăng / giảm Sensitivity (`±0.01`, `Shift` = `±0.05`) |
 | `Left` / `Right` | Giảm / tăng Mouse DPI (`±100`) |
 | `C` / `Shift+C` | Bật/tắt / đổi kiểu crosshair (`Dot` / `Cross` / `Dot+Cross`) |

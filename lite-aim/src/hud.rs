@@ -557,7 +557,7 @@ pub fn draw_hud(
 
     // Compact hotkey legend inside Menu only
     draw_text(
-        "[1-5] Mode   |   [Up/Dn] Sens (+Shift 0.05)   |   [L/R] DPI   |   [T] Color   |   [R] Reset",
+        "[1-6] Mode   |   [Up/Dn] Sens (+Shift 0.05)   |   [L/R] DPI   |   [T] Color   |   [R] Reset",
         panel.x + 28.0,
         panel.y + 262.0,
         14.0,

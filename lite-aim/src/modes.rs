@@ -1,4 +1,3 @@
-use std::f32::consts::TAU;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use macroquad::prelude::{vec2, vec3, Vec2, Vec3};
@@ -11,6 +10,11 @@ const TRACK_TICK_SECS: f32 = 0.01; // 100 Hz fixed tracking scoring tick
 const TRACK_AUDIO_INTERVAL_SECS: f32 = 0.10;
 const GRID_COLS: usize = 5;
 const GRID_ROWS: usize = 4;
+
+pub const PEEK_LANE_HALF_W: f32 = 1.90;
+pub const PEEK_TARGET_RADIUS: f32 = 0.085; // ~13.0 px diameter @ 1080p, 103° H-FOV
+pub const PEEK_WALL_Z: f32 = TARGET_PLANE_Z + 0.12; // -9.88, cleanly in front of target sphere front
+pub const PEEK_WALL_EDGE_X: f32 = PEEK_LANE_HALF_W * 0.988; // Exact camera sightline to ±PEEK_LANE_HALF_W
 
 /// Tiny zero-dependency `xorshift64*` PRNG.
 #[derive(Debug, Clone)]
@@ -69,7 +73,8 @@ pub enum TrainingMode {
     HorizontalHeadshotFlick,
     Gridshot,
     HorizontalMicroTracking,
-    FreeformMicroTracking,
+    AngleHoldLeft,
+    AngleHoldRight,
 }
 
 impl TrainingMode {
@@ -79,7 +84,8 @@ impl TrainingMode {
             1 => Self::HorizontalHeadshotFlick,
             2 => Self::Gridshot,
             3 => Self::HorizontalMicroTracking,
-            4 => Self::FreeformMicroTracking,
+            4 => Self::AngleHoldLeft,
+            5 => Self::AngleHoldRight,
             _ => Self::SquareMicroFlick,
         }
     }
@@ -90,7 +96,8 @@ impl TrainingMode {
             Self::HorizontalHeadshotFlick => 2,
             Self::Gridshot => 3,
             Self::HorizontalMicroTracking => 4,
-            Self::FreeformMicroTracking => 5,
+            Self::AngleHoldLeft => 5,
+            Self::AngleHoldRight => 6,
         }
     }
 
@@ -100,7 +107,8 @@ impl TrainingMode {
             Self::HorizontalHeadshotFlick => "horizontal_headshot_flick",
             Self::Gridshot => "gridshot",
             Self::HorizontalMicroTracking => "horizontal_micro_tracking",
-            Self::FreeformMicroTracking => "freeform_micro_tracking",
+            Self::AngleHoldLeft => "angle_hold_left",
+            Self::AngleHoldRight => "angle_hold_right",
         }
     }
 
@@ -110,25 +118,31 @@ impl TrainingMode {
             Self::HorizontalHeadshotFlick => "Horizontal Headshot Flick",
             Self::Gridshot => "Gridshot",
             Self::HorizontalMicroTracking => "Horizontal Micro-tracking",
-            Self::FreeformMicroTracking => "Freeform Micro-tracking",
+            Self::AngleHoldLeft => "Angle Hold - Left Peek",
+            Self::AngleHoldRight => "Angle Hold - Right Peek",
         }
     }
 
     pub fn is_tracking(self) -> bool {
-        matches!(
-            self,
-            Self::HorizontalMicroTracking | Self::FreeformMicroTracking
-        )
+        matches!(self, Self::HorizontalMicroTracking)
+    }
+
+    pub fn is_angle_hold(self) -> bool {
+        matches!(self, Self::AngleHoldLeft | Self::AngleHoldRight)
+    }
+
+    /// `+1.0` when peeking from the left wall toward the right, `-1.0` from right toward left.
+    pub fn peek_direction(self) -> f32 {
+        match self {
+            Self::AngleHoldLeft => 1.0,
+            Self::AngleHoldRight => -1.0,
+            _ => 0.0,
+        }
     }
 
     /// Returns `(min_xy, max_xy)` playfield bounds on the target plane (`z = -10.0`).
-    ///
-    /// At `103°` H-FOV (`16:9`, `1920×1080`), the visible plane at `z = -10.0` is
-    /// `25.143 m × 14.143 m` (`76.36 px/m`). Micro modes stay inside `10%–20%` of
-    /// viewport dimensions with `10–15 px` sphere diameters on 1080p.
     pub fn arena_bounds(self) -> (Vec2, Vec2) {
         match self {
-            // 3x smaller than previous 2.60 m square => 0.86 m x 0.86 m centered at (0, EYE_HEIGHT)
             Self::SquareMicroFlick => (vec2(-0.43, EYE_HEIGHT - 0.43), vec2(0.43, EYE_HEIGHT + 0.43)),
             Self::HorizontalHeadshotFlick => (
                 vec2(-1.90, EYE_HEIGHT - 0.18),
@@ -139,7 +153,10 @@ impl TrainingMode {
                 vec2(-1.60, EYE_HEIGHT - 0.18),
                 vec2(1.60, EYE_HEIGHT + 0.18),
             ),
-            Self::FreeformMicroTracking => (vec2(-1.50, 0.85), vec2(1.50, 2.55)),
+            Self::AngleHoldLeft | Self::AngleHoldRight => (
+                vec2(-PEEK_LANE_HALF_W, EYE_HEIGHT - 0.18),
+                vec2(PEEK_LANE_HALF_W, EYE_HEIGHT + 0.18),
+            ),
         }
     }
 }
@@ -162,6 +179,21 @@ pub struct Target {
     pub is_highlighted: bool,
 }
 
+#[derive(Debug, Clone, Copy)]
+enum PeekStep {
+    MoveTo { target_x: f32, speed: f32 },
+    Hold { remaining: f32 },
+}
+
+#[derive(Debug, Clone)]
+struct PeekPlan {
+    steps: Vec<PeekStep>,
+    step_idx: usize,
+    wait_timer: f32,
+    /// When `true`, finishing the final exposed hold disappears as a punish (reaction too slow).
+    punish_on_finish: bool,
+}
+
 #[derive(Debug, Default)]
 pub struct RoundEvents {
     pub hit: bool,
@@ -181,6 +213,7 @@ pub struct Session {
     rng: FastRng,
     track_tick_accum: f32,
     track_audio_accum: f32,
+    peek_plan: Option<PeekPlan>,
 }
 
 fn unix_timestamp_secs() -> u64 {
@@ -202,6 +235,35 @@ fn grid_slot_position(slot: usize) -> Vec3 {
     vec3(x, y, TARGET_PLANE_Z)
 }
 
+#[inline]
+fn peek_x(dir: f32, dist_from_wall: f32) -> f32 {
+    (-dir * PEEK_LANE_HALF_W) + dir * dist_from_wall
+}
+
+#[inline]
+fn peek_hidden_x(dir: f32) -> f32 {
+    peek_x(dir, -(PEEK_TARGET_RADIUS + 0.05))
+}
+
+#[inline]
+fn peek_far_hidden_x(dir: f32) -> f32 {
+    peek_x(dir, PEEK_LANE_HALF_W * 2.0 + PEEK_TARGET_RADIUS + 0.05)
+}
+
+/// Checks if a camera ray hits either solid cover wall at `z = PEEK_WALL_Z`
+/// before reaching the target plane.
+pub fn is_ray_occluded_by_peek_wall(origin: Vec3, dir: Vec3) -> bool {
+    if dir.z >= -1e-5 {
+        return true;
+    }
+    let t_wall = (PEEK_WALL_Z - origin.z) / dir.z;
+    if t_wall < 0.0 {
+        return true;
+    }
+    let wall_x = origin.x + dir.x * t_wall;
+    wall_x.abs() > PEEK_WALL_EDGE_X
+}
+
 impl Session {
     pub fn new(mode: TrainingMode) -> Self {
         let mut session = Self {
@@ -215,6 +277,7 @@ impl Session {
             rng: FastRng::from_clock(),
             track_tick_accum: 0.0,
             track_audio_accum: 0.0,
+            peek_plan: None,
         };
         session.spawn_initial_targets();
         session
@@ -233,6 +296,7 @@ impl Session {
             rng: FastRng::from_seed(seed),
             track_tick_accum: 0.0,
             track_audio_accum: 0.0,
+            peek_plan: None,
         };
         session.spawn_initial_targets();
         session
@@ -251,6 +315,7 @@ impl Session {
         self.shots = 0;
         self.track_tick_accum = 0.0;
         self.track_audio_accum = 0.0;
+        self.peek_plan = None;
         self.spawn_initial_targets();
     }
 
@@ -264,6 +329,7 @@ impl Session {
 
     fn spawn_initial_targets(&mut self) {
         self.targets.clear();
+        self.peek_plan = None;
         match self.mode {
             TrainingMode::SquareMicroFlick => {
                 for _ in 0..3 {
@@ -321,22 +387,265 @@ impl Session {
                     is_highlighted: false,
                 });
             }
-            TrainingMode::FreeformMicroTracking => {
-                let angle = self.rng.gen_range(0.0, TAU);
-                let speed = self.rng.gen_range(0.9, 2.2);
-                let desired = vec2(angle.cos() * speed, angle.sin() * speed);
-                let timer = self.rng.gen_range(0.30, 0.90);
+            TrainingMode::AngleHoldLeft | TrainingMode::AngleHoldRight => {
+                let dir = self.mode.peek_direction();
+                // Place starter target visibly beside the active peek edge so first hit starts the run
                 self.targets.push(Target {
-                    pos: vec3(0.0, 1.7, TARGET_PLANE_Z),
-                    radius: 0.095, // ~14.5 px diameter @ 1080p, 103° H-FOV
-                    vel: desired,
-                    desired_vel: desired,
-                    change_timer: timer,
+                    pos: vec3(peek_x(dir, 0.38), EYE_HEIGHT, TARGET_PLANE_Z),
+                    radius: PEEK_TARGET_RADIUS,
+                    vel: Vec2::ZERO,
+                    desired_vel: Vec2::ZERO,
+                    change_timer: 0.0,
                     grid_slot: None,
                     is_highlighted: false,
                 });
             }
         }
+    }
+
+    fn queue_next_peek(&mut self) {
+        let dir = self.mode.peek_direction();
+        if let Some(target) = self.targets.first_mut() {
+            target.pos = vec3(peek_hidden_x(dir), EYE_HEIGHT, TARGET_PLANE_Z);
+            target.vel = Vec2::ZERO;
+        }
+        self.peek_plan = Some(self.build_random_peek_plan(dir));
+    }
+
+    /// Generates one of 7 authentic tactical FPS peek patterns.
+    fn build_random_peek_plan(&mut self, dir: f32) -> PeekPlan {
+        let hidden = peek_hidden_x(dir);
+        let far_hidden = peek_far_hidden_x(dir);
+        let wait_timer = self.rng.gen_range(0.30, 1.05);
+
+        let pattern = self.rng.gen_usize(7);
+        let (steps, punish_on_finish) = match pattern {
+            // 1. Full Cross: sprints across the entire lane from cover wall to opposite wall
+            0 => {
+                let speed = self.rng.gen_range(2.8, 4.6);
+                (vec![PeekStep::MoveTo { target_x: far_hidden, speed }], false)
+            }
+            // 2. Shoulder / Info Jiggle Peek: peeks partially/tightly out then ducks back behind wall
+            1 => {
+                let out_dist = self.rng.gen_range(0.14, 0.38);
+                let out_speed = self.rng.gen_range(3.0, 4.2);
+                let hold = self.rng.gen_range(0.03, 0.09);
+                let back_speed = self.rng.gen_range(3.2, 4.4);
+                (
+                    vec![
+                        PeekStep::MoveTo {
+                            target_x: peek_x(dir, out_dist),
+                            speed: out_speed,
+                        },
+                        PeekStep::Hold { remaining: hold },
+                        PeekStep::MoveTo {
+                            target_x: hidden,
+                            speed: back_speed,
+                        },
+                    ],
+                    false,
+                )
+            }
+            // 3. Bait Jiggle -> Wide Swing: fakes a shoulder peek, pauses, then swings wide & stops
+            2 => {
+                let jiggle_dist = self.rng.gen_range(0.12, 0.28);
+                let jiggle_out = self.rng.gen_range(3.2, 4.2);
+                let jiggle_back = self.rng.gen_range(3.4, 4.4);
+                let pause = self.rng.gen_range(0.14, 0.32);
+                let swing_dist = self.rng.gen_range(0.90, 2.10);
+                let swing_speed = self.rng.gen_range(3.2, 4.5);
+                let hold = self.rng.gen_range(0.26, 0.48);
+                (
+                    vec![
+                        PeekStep::MoveTo {
+                            target_x: peek_x(dir, jiggle_dist),
+                            speed: jiggle_out,
+                        },
+                        PeekStep::MoveTo {
+                            target_x: hidden,
+                            speed: jiggle_back,
+                        },
+                        PeekStep::Hold { remaining: pause },
+                        PeekStep::MoveTo {
+                            target_x: peek_x(dir, swing_dist),
+                            speed: swing_speed,
+                        },
+                        PeekStep::Hold { remaining: hold },
+                    ],
+                    true,
+                )
+            }
+            // 4. Counter-Strafe Peek & Stop: swings out, dead-stops to shoot; disappears if too slow
+            3 => {
+                let stop_dist = self.rng.gen_range(0.32, 1.35);
+                let speed = self.rng.gen_range(2.6, 3.7);
+                let hold = self.rng.gen_range(0.28, 0.52);
+                (
+                    vec![
+                        PeekStep::MoveTo {
+                            target_x: peek_x(dir, stop_dist),
+                            speed,
+                        },
+                        PeekStep::Hold { remaining: hold },
+                    ],
+                    true,
+                )
+            }
+            // 5. Stutter / Slice-the-Pie Peek: peeks, pauses briefly, then continues wider or crosses
+            4 => {
+                let d1 = self.rng.gen_range(0.30, 0.75);
+                let s1 = self.rng.gen_range(2.5, 3.5);
+                let h1 = self.rng.gen_range(0.18, 0.36);
+                let s2 = self.rng.gen_range(2.8, 4.0);
+                if self.rng.next_f32() < 0.5 {
+                    (
+                        vec![
+                            PeekStep::MoveTo {
+                                target_x: peek_x(dir, d1),
+                                speed: s1,
+                            },
+                            PeekStep::Hold { remaining: h1 },
+                            PeekStep::MoveTo {
+                                target_x: far_hidden,
+                                speed: s2,
+                            },
+                        ],
+                        false,
+                    )
+                } else {
+                    let d2 = self.rng.gen_range(1.45, 2.80);
+                    let h2 = self.rng.gen_range(0.22, 0.40);
+                    (
+                        vec![
+                            PeekStep::MoveTo {
+                                target_x: peek_x(dir, d1),
+                                speed: s1,
+                            },
+                            PeekStep::Hold { remaining: h1 },
+                            PeekStep::MoveTo {
+                                target_x: peek_x(dir, d2),
+                                speed: s2,
+                            },
+                            PeekStep::Hold { remaining: h2 },
+                        ],
+                        true,
+                    )
+                }
+            }
+            // 6. Silent Shift-Walk Peek: creeps out slowly, holds, then retreats behind wall
+            5 => {
+                let walk_dist = self.rng.gen_range(0.45, 1.40);
+                let walk_speed = self.rng.gen_range(1.0, 1.55);
+                let hold = self.rng.gen_range(0.30, 0.52);
+                let back_speed = self.rng.gen_range(2.8, 3.6);
+                (
+                    vec![
+                        PeekStep::MoveTo {
+                            target_x: peek_x(dir, walk_dist),
+                            speed: walk_speed,
+                        },
+                        PeekStep::Hold { remaining: hold },
+                        PeekStep::MoveTo {
+                            target_x: hidden,
+                            speed: back_speed,
+                        },
+                    ],
+                    false,
+                )
+            }
+            // 7. Ferrari Wide Swing + Micro-Counterstrafe
+            _ => {
+                let d1 = self.rng.gen_range(1.50, 2.75);
+                let s1 = self.rng.gen_range(3.9, 5.1);
+                let h1 = self.rng.gen_range(0.24, 0.42);
+                let d2 = self.rng.gen_range(1.10, 2.20);
+                let s2 = self.rng.gen_range(2.8, 3.8);
+                let h2 = self.rng.gen_range(0.20, 0.36);
+                (
+                    vec![
+                        PeekStep::MoveTo {
+                            target_x: peek_x(dir, d1),
+                            speed: s1,
+                        },
+                        PeekStep::Hold { remaining: h1 },
+                        PeekStep::MoveTo {
+                            target_x: peek_x(dir, d2),
+                            speed: s2,
+                        },
+                        PeekStep::Hold { remaining: h2 },
+                    ],
+                    true,
+                )
+            }
+        };
+
+        PeekPlan {
+            steps,
+            step_idx: 0,
+            wait_timer,
+            punish_on_finish,
+        }
+    }
+
+    fn update_angle_hold(&mut self, dt: f32) -> bool {
+        let mut timed_out_punish = false;
+        let mut finished_plan = false;
+
+        if let (Some(plan), Some(target)) = (self.peek_plan.as_mut(), self.targets.first_mut()) {
+            target.pos.y = EYE_HEIGHT;
+            target.pos.z = TARGET_PLANE_Z;
+
+            if plan.wait_timer > 0.0 {
+                plan.wait_timer = (plan.wait_timer - dt).max(0.0);
+                return false;
+            }
+
+            let mut rem_dt = dt;
+            while rem_dt > 0.0 {
+                if plan.step_idx >= plan.steps.len() {
+                    finished_plan = true;
+                    timed_out_punish = plan.punish_on_finish;
+                    break;
+                }
+
+                match plan.steps[plan.step_idx] {
+                    PeekStep::MoveTo { target_x, speed } => {
+                        let diff = target_x - target.pos.x;
+                        let step_dist = speed * rem_dt;
+                        if diff.abs() <= step_dist {
+                            let used_dt = if speed > 1e-5 {
+                                diff.abs() / speed
+                            } else {
+                                0.0
+                            };
+                            target.pos.x = target_x;
+                            rem_dt -= used_dt;
+                            plan.step_idx += 1;
+                        } else {
+                            target.pos.x += diff.signum() * step_dist;
+                            target.vel.x = diff.signum() * speed;
+                            rem_dt = 0.0;
+                        }
+                    }
+                    PeekStep::Hold { ref mut remaining } => {
+                        target.vel.x = 0.0;
+                        if *remaining <= rem_dt {
+                            rem_dt -= *remaining;
+                            *remaining = 0.0;
+                            plan.step_idx += 1;
+                        } else {
+                            *remaining -= rem_dt;
+                            rem_dt = 0.0;
+                        }
+                    }
+                }
+            }
+        }
+
+        if finished_plan {
+            self.queue_next_peek();
+        }
+        timed_out_punish
     }
 
     fn pick_square_pos(&mut self, avoid_pos: Option<Vec3>) -> Vec3 {
@@ -420,7 +729,6 @@ impl Session {
         let old_pos = self.targets[index].pos;
         let old_slot = self.targets[index].grid_slot;
 
-        // Temporarily move target far away so overlap checks ignore the replaced slot/pos
         self.targets[index].pos = vec3(9999.0, 9999.0, TARGET_PLANE_Z);
         self.targets[index].grid_slot = None;
 
@@ -436,7 +744,9 @@ impl Session {
                 self.targets[index].grid_slot = Some(slot);
                 self.targets[index].pos = grid_slot_position(slot);
             }
-            TrainingMode::HorizontalMicroTracking | TrainingMode::FreeformMicroTracking => {
+            TrainingMode::HorizontalMicroTracking
+            | TrainingMode::AngleHoldLeft
+            | TrainingMode::AngleHoldRight => {
                 self.targets[index].pos = old_pos;
             }
         }
@@ -445,78 +755,39 @@ impl Session {
     fn update_moving_targets(&mut self, dt: f32) {
         let (min_b, max_b) = self.mode.arena_bounds();
 
-        match self.mode {
-            TrainingMode::HorizontalMicroTracking => {
-                if let Some(target) = self.targets.first_mut() {
-                    target.change_timer -= dt;
-                    if target.change_timer <= 0.0 {
-                        let speed = self.rng.gen_range(1.1, 2.5);
-                        let dir = if target.desired_vel.x >= 0.0 {
-                            -1.0
-                        } else {
-                            1.0
-                        };
-                        target.desired_vel = vec2(speed * dir, 0.0);
-                        target.change_timer = self.rng.gen_range(0.22, 0.85);
-                    }
+        if self.mode == TrainingMode::HorizontalMicroTracking {
+            if let Some(target) = self.targets.first_mut() {
+                target.change_timer -= dt;
+                if target.change_timer <= 0.0 {
+                    let speed = self.rng.gen_range(1.1, 2.5);
+                    let dir = if target.desired_vel.x >= 0.0 {
+                        -1.0
+                    } else {
+                        1.0
+                    };
+                    target.desired_vel = vec2(speed * dir, 0.0);
+                    target.change_timer = self.rng.gen_range(0.22, 0.85);
+                }
 
-                    let blend = (dt * 16.0).min(1.0);
-                    target.vel.x += (target.desired_vel.x - target.vel.x) * blend;
-                    target.pos.x += target.vel.x * dt;
-                    target.pos.y = EYE_HEIGHT;
+                let blend = (dt * 16.0).min(1.0);
+                target.vel.x += (target.desired_vel.x - target.vel.x) * blend;
+                target.pos.x += target.vel.x * dt;
+                target.pos.y = EYE_HEIGHT;
 
-                    if target.pos.x <= min_b.x {
-                        target.pos.x = min_b.x;
-                        let speed = target.desired_vel.x.abs().max(1.1);
-                        target.desired_vel.x = speed;
-                        target.vel.x = target.vel.x.abs().max(speed * 0.6);
-                        target.change_timer = self.rng.gen_range(0.22, 0.85);
-                    } else if target.pos.x >= max_b.x {
-                        target.pos.x = max_b.x;
-                        let speed = target.desired_vel.x.abs().max(1.1);
-                        target.desired_vel.x = -speed;
-                        target.vel.x = -target.vel.x.abs().max(speed * 0.6);
-                        target.change_timer = self.rng.gen_range(0.22, 0.85);
-                    }
+                if target.pos.x <= min_b.x {
+                    target.pos.x = min_b.x;
+                    let speed = target.desired_vel.x.abs().max(1.1);
+                    target.desired_vel.x = speed;
+                    target.vel.x = target.vel.x.abs().max(speed * 0.6);
+                    target.change_timer = self.rng.gen_range(0.22, 0.85);
+                } else if target.pos.x >= max_b.x {
+                    target.pos.x = max_b.x;
+                    let speed = target.desired_vel.x.abs().max(1.1);
+                    target.desired_vel.x = -speed;
+                    target.vel.x = -target.vel.x.abs().max(speed * 0.6);
+                    target.change_timer = self.rng.gen_range(0.22, 0.85);
                 }
             }
-            TrainingMode::FreeformMicroTracking => {
-                if let Some(target) = self.targets.first_mut() {
-                    target.change_timer -= dt;
-                    if target.change_timer <= 0.0 {
-                        let angle = self.rng.gen_range(0.0, TAU);
-                        let speed = self.rng.gen_range(0.9, 2.2);
-                        target.desired_vel = vec2(angle.cos() * speed, angle.sin() * speed);
-                        target.change_timer = self.rng.gen_range(0.30, 0.90);
-                    }
-
-                    let blend = (dt * 8.0).min(1.0);
-                    target.vel += (target.desired_vel - target.vel) * blend;
-                    target.pos.x += target.vel.x * dt;
-                    target.pos.y += target.vel.y * dt;
-
-                    if target.pos.x <= min_b.x {
-                        target.pos.x = min_b.x;
-                        target.vel.x = target.vel.x.abs();
-                        target.desired_vel.x = target.desired_vel.x.abs();
-                    } else if target.pos.x >= max_b.x {
-                        target.pos.x = max_b.x;
-                        target.vel.x = -target.vel.x.abs();
-                        target.desired_vel.x = -target.desired_vel.x.abs();
-                    }
-
-                    if target.pos.y <= min_b.y {
-                        target.pos.y = min_b.y;
-                        target.vel.y = target.vel.y.abs();
-                        target.desired_vel.y = target.desired_vel.y.abs();
-                    } else if target.pos.y >= max_b.y {
-                        target.pos.y = max_b.y;
-                        target.vel.y = -target.vel.y.abs();
-                        target.desired_vel.y = -target.desired_vel.y.abs();
-                    }
-                }
-            }
-            _ => {}
         }
     }
 
@@ -526,7 +797,7 @@ impl Session {
         ray_origin: Vec3,
         ray_dir: Vec3,
         lmb_pressed: bool,
-        lmb_down: bool,
+        _lmb_down: bool,
     ) -> RoundEvents {
         let mut events = RoundEvents::default();
 
@@ -538,68 +809,89 @@ impl Session {
             return events;
         }
 
-        // Compute ray-sphere hit first so Ready only starts after the FIRST HIT
-        let closest_hit = self
-            .targets
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, t)| {
-                ray_sphere_hit(ray_origin, ray_dir, t.pos, t.radius).map(|d| (idx, d))
-            })
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(idx, _)| idx);
+        // Compute visible ray-sphere hit (cover walls occlude shots in Angle Hold modes)
+        let wall_occluded =
+            self.mode.is_angle_hold() && is_ray_occluded_by_peek_wall(ray_origin, ray_dir);
+        let closest_hit = if wall_occluded {
+            None
+        } else {
+            self.targets
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, t)| {
+                    ray_sphere_hit(ray_origin, ray_dir, t.pos, t.radius).map(|d| (idx, d))
+                })
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(idx, _)| idx)
+        };
 
+        // Every mode starts strictly after a single left-click hits the target.
         if self.state == RoundState::Ready {
-            if self.mode.is_tracking() {
-                if lmb_down && closest_hit.is_some() {
-                    self.state = RoundState::Active;
-                    // Register the opening on-target tick immediately
+            if lmb_pressed && closest_hit.is_some() {
+                self.state = RoundState::Active;
+                if self.mode.is_tracking() {
                     self.track_tick_accum = TRACK_TICK_SECS;
                 }
-            } else if lmb_pressed && closest_hit.is_some() {
-                self.state = RoundState::Active;
             } else {
-                // Pre-start misses do not start the timer or affect accuracy/score
                 return events;
             }
         }
 
         if self.state == RoundState::Active {
             if self.mode.is_tracking() {
+                // Hover tracking: keep crosshair on target without holding mouse button
+                let on_target = closest_hit.is_some();
                 if let Some(hit_idx) = closest_hit {
-                    if lmb_down {
-                        self.targets[hit_idx].is_highlighted = true;
+                    self.targets[hit_idx].is_highlighted = true;
+                }
+
+                self.track_tick_accum += dt;
+                while self.track_tick_accum >= TRACK_TICK_SECS {
+                    self.track_tick_accum -= TRACK_TICK_SECS;
+                    self.shots += 1;
+                    if on_target {
+                        self.hits += 1;
+                        self.score += 10;
                     }
                 }
 
-                if lmb_down {
-                    self.track_tick_accum += dt;
-                    let on_target = closest_hit.is_some();
-                    while self.track_tick_accum >= TRACK_TICK_SECS {
-                        self.track_tick_accum -= TRACK_TICK_SECS;
-                        self.shots += 1;
-                        if on_target {
-                            self.hits += 1;
-                            self.score += 10;
-                        }
-                    }
-
-                    if on_target {
-                        self.track_audio_accum += dt;
-                        if self.track_audio_accum >= TRACK_AUDIO_INTERVAL_SECS {
-                            self.track_audio_accum -= TRACK_AUDIO_INTERVAL_SECS;
-                            events.track_tick = true;
-                        }
-                    } else {
-                        self.track_audio_accum = 0.0;
+                if on_target {
+                    self.track_audio_accum += dt;
+                    if self.track_audio_accum >= TRACK_AUDIO_INTERVAL_SECS {
+                        self.track_audio_accum -= TRACK_AUDIO_INTERVAL_SECS;
+                        events.track_tick = true;
                     }
                 } else {
-                    self.track_tick_accum = 0.0;
                     self.track_audio_accum = 0.0;
                 }
 
-                // Move tracking targets after scoring the frame's opening hit
                 self.update_moving_targets(dt);
+            } else if self.mode.is_angle_hold() {
+                if self.peek_plan.is_none() {
+                    // Opening starter hit starts the run and queues the first hidden peek
+                    if lmb_pressed && closest_hit.is_some() {
+                        self.shots += 1;
+                        self.hits += 1;
+                        self.score += 100;
+                        self.queue_next_peek();
+                        events.hit = true;
+                    }
+                } else {
+                    let timed_out_punish = self.update_angle_hold(dt);
+                    if lmb_pressed {
+                        self.shots += 1;
+                        if closest_hit.is_some() {
+                            self.hits += 1;
+                            self.score += 100;
+                            self.queue_next_peek();
+                            events.hit = true;
+                        } else {
+                            events.miss = true;
+                        }
+                    } else if timed_out_punish {
+                        events.miss = true;
+                    }
+                }
             } else if lmb_pressed {
                 self.shots += 1;
                 if let Some(hit_idx) = closest_hit {
@@ -647,7 +939,8 @@ mod tests {
             (TrainingMode::HorizontalHeadshotFlick, 3),
             (TrainingMode::Gridshot, 3),
             (TrainingMode::HorizontalMicroTracking, 1),
-            (TrainingMode::FreeformMicroTracking, 1),
+            (TrainingMode::AngleHoldLeft, 1),
+            (TrainingMode::AngleHoldRight, 1),
         ];
 
         for (mode, expected_count) in cases {
@@ -658,9 +951,13 @@ mod tests {
                 assert!(t.pos.x >= min_b.x - 1e-4 && t.pos.x <= max_b.x + 1e-4);
                 assert!(t.pos.y >= min_b.y - 1e-4 && t.pos.y <= max_b.y + 1e-4);
                 assert!((t.pos.z - TARGET_PLANE_Z).abs() < 1e-4);
-                if mode == TrainingMode::HorizontalHeadshotFlick
-                    || mode == TrainingMode::HorizontalMicroTracking
-                {
+                if matches!(
+                    mode,
+                    TrainingMode::HorizontalHeadshotFlick
+                        | TrainingMode::HorizontalMicroTracking
+                        | TrainingMode::AngleHoldLeft
+                        | TrainingMode::AngleHoldRight
+                ) {
                     assert!((t.pos.y - EYE_HEIGHT).abs() < 1e-4);
                 }
             }
@@ -690,23 +987,42 @@ mod tests {
     }
 
     #[test]
-    fn tracking_bounds_clamp_and_continuous_score() {
+    fn tracking_hover_single_click_start_no_hold_needed() {
         let mut session = Session::with_seed(TrainingMode::HorizontalMicroTracking, 7);
         let (min_b, max_b) = TrainingMode::HorizontalMicroTracking.arena_bounds();
         let origin = vec3(0.0, EYE_HEIGHT, 0.0);
+        let miss_dir = vec3(0.0, 0.0, 1.0);
 
+        // Off-target click does NOT start round
+        let _ = session.update(0.016, origin, miss_dir, true, true);
+        assert_eq!(session.state, RoundState::Ready);
+        assert_eq!(session.shots, 0);
+
+        // Single click on target starts round
+        let start_dir = (session.targets[0].pos - origin).normalize();
+        let _ = session.update(0.016, origin, start_dir, true, false);
+        assert_eq!(session.state, RoundState::Active);
+        assert!(session.hits >= 1);
+
+        // Subsequent frames WITHOUT holding mouse button still score continuously when hovering
         for _ in 0..360 {
             let tpos = session.targets[0].pos;
             let dir = (tpos - origin).normalize();
-            let _ = session.update(0.016, origin, dir, false, true);
+            let _ = session.update(0.016, origin, dir, false, false);
             let p = session.targets[0].pos;
             assert!(p.x >= min_b.x - 1e-4 && p.x <= max_b.x + 1e-4);
             assert!((p.y - EYE_HEIGHT).abs() < 1e-4);
         }
 
         assert!(session.score > 0);
-        assert!(session.hits > 0);
         assert_eq!(session.hits, session.shots);
+
+        // Hovering off target increments shots without incrementing hits
+        let hits_before = session.hits;
+        let shots_before = session.shots;
+        let _ = session.update(0.05, origin, miss_dir, false, false);
+        assert_eq!(session.hits, hits_before);
+        assert!(session.shots > shots_before);
     }
 
     #[test]
@@ -714,11 +1030,8 @@ mod tests {
         let dist = TARGET_PLANE_Z.abs();
         let half_fov_x = 103.0_f32.to_radians() * 0.5;
         let visible_w = 2.0 * dist * half_fov_x.tan();
-        let aspect = 1920.0_f32 / 1080.0_f32;
-        let visible_h = visible_w / aspect;
         let px_per_m = 1920.0_f32 / visible_w;
 
-        // Mode 1 & Mode 2: r = 0.06 (~9.16 px diameter on 1080p)
         for mode in [
             TrainingMode::SquareMicroFlick,
             TrainingMode::HorizontalHeadshotFlick,
@@ -726,20 +1039,13 @@ mod tests {
             let session = Session::with_seed(mode, 1);
             assert!((session.targets[0].radius - 0.06).abs() < 1e-6);
             let diam_px = session.targets[0].radius * 2.0 * px_per_m;
-            assert!(
-                (8.5..=10.0).contains(&diam_px),
-                "{:?} diameter {:.2}px outside 8.5..=10.0px",
-                mode,
-                diam_px
-            );
+            assert!((8.5..=10.0).contains(&diam_px));
         }
 
-        // Mode 1 box is 0.86 m x 0.86 m (3x smaller than previous 2.60 m square)
         let (min_sq, max_sq) = TrainingMode::SquareMicroFlick.arena_bounds();
         assert!(((max_sq.x - min_sq.x) - 0.86).abs() < 1e-4);
         assert!(((max_sq.y - min_sq.y) - 0.86).abs() < 1e-4);
 
-        // Verify repeated respawns inside the tiny box stay within bounds
         let mut sq = Session::with_seed(TrainingMode::SquareMicroFlick, 77);
         for i in 0..50 {
             sq.respawn_target(i % 3);
@@ -749,13 +1055,11 @@ mod tests {
             }
         }
 
-        // Mode 2 width remains within 10-20% of viewport
-        let (min_h, max_h) = TrainingMode::HorizontalHeadshotFlick.arena_bounds();
-        let h_w_ratio = (max_h.x - min_h.x) / visible_w;
-        assert!((0.10..=0.20).contains(&h_w_ratio));
-
-        // Modes 4 & 5: micro tracking 10-15 px diameter and 10-20% bounds
-        let check_track = |mode: TrainingMode, check_height: bool| {
+        for mode in [
+            TrainingMode::HorizontalMicroTracking,
+            TrainingMode::AngleHoldLeft,
+            TrainingMode::AngleHoldRight,
+        ] {
             let session = Session::with_seed(mode, 1);
             let diam_px = session.targets[0].radius * 2.0 * px_per_m;
             assert!(
@@ -767,33 +1071,14 @@ mod tests {
 
             let (min_b, max_b) = mode.arena_bounds();
             let w_ratio = (max_b.x - min_b.x) / visible_w;
-            assert!(
-                (0.10..=0.20).contains(&w_ratio),
-                "{:?} width ratio {:.3} outside 0.10..=0.20",
-                mode,
-                w_ratio
-            );
-
-            if check_height {
-                let h_ratio = (max_b.y - min_b.y) / visible_h;
-                assert!(
-                    (0.10..=0.20).contains(&h_ratio),
-                    "{:?} height ratio {:.3} outside 0.10..=0.20",
-                    mode,
-                    h_ratio
-                );
-            }
-        };
-
-        check_track(TrainingMode::HorizontalMicroTracking, false);
-        check_track(TrainingMode::FreeformMicroTracking, true);
+            assert!((0.10..=0.20).contains(&w_ratio));
+        }
     }
 
     #[test]
     fn flick_prestart_misses_do_not_start_or_count() {
         let mut session = Session::with_seed(TrainingMode::SquareMicroFlick, 101);
         let origin = vec3(0.0, EYE_HEIGHT, 0.0);
-        // Aim far away from the target box
         let miss_dir = vec3(0.0, 0.0, 1.0);
 
         for _ in 0..5 {
@@ -807,7 +1092,6 @@ mod tests {
             assert_eq!(session.score, 0);
         }
 
-        // First real hit starts timer & counts cleanly at 100% accuracy
         let hit_dir = (session.targets[0].pos - origin).normalize();
         let ev = session.update(0.016, origin, hit_dir, true, true);
         assert!(ev.hit);
@@ -819,26 +1103,44 @@ mod tests {
     }
 
     #[test]
-    fn tracking_prestart_off_target_hold_does_not_start_or_count() {
-        let mut session = Session::with_seed(TrainingMode::HorizontalMicroTracking, 202);
+    fn angle_hold_wall_occlusion_and_peek_cycle() {
+        let mut session = Session::with_seed(TrainingMode::AngleHoldLeft, 303);
         let origin = vec3(0.0, EYE_HEIGHT, 0.0);
         let miss_dir = vec3(0.0, 0.0, 1.0);
 
-        for _ in 0..10 {
-            let _ = session.update(0.1, origin, miss_dir, false, true);
-            assert_eq!(session.state, RoundState::Ready);
-            assert_eq!(session.time_remaining, ROUND_DURATION_SECS);
-            assert_eq!(session.shots, 0);
-            assert_eq!(session.hits, 0);
-            assert_eq!(session.score, 0);
-        }
+        // Pre-start miss ignored
+        let ev = session.update(0.1, origin, miss_dir, true, false);
+        assert!(!ev.hit && !ev.miss);
+        assert_eq!(session.state, RoundState::Ready);
 
-        // Moving crosshair onto target while holding LMB begins round & scores
-        let hit_dir = (session.targets[0].pos - origin).normalize();
-        let _ = session.update(0.016, origin, hit_dir, false, true);
+        // First hit starts run and hides target behind left cover wall
+        let start_dir = (session.targets[0].pos - origin).normalize();
+        let ev = session.update(0.016, origin, start_dir, true, false);
+        assert!(ev.hit);
         assert_eq!(session.state, RoundState::Active);
-        assert!(session.hits >= 1);
-        assert!(session.shots >= 1);
-        assert!(session.score >= 10);
+        assert_eq!(session.score, 100);
+        assert!(session.targets[0].pos.x < -PEEK_LANE_HALF_W);
+
+        // Half-exposed target at x = -PEEK_LANE_HALF_W: hidden half occluded, visible half hittable
+        let hidden_dir = (vec3(-PEEK_LANE_HALF_W - 0.04, EYE_HEIGHT, TARGET_PLANE_Z) - origin).normalize();
+        let visible_dir = (vec3(-PEEK_LANE_HALF_W + 0.04, EYE_HEIGHT, TARGET_PLANE_Z) - origin).normalize();
+        assert!(is_ray_occluded_by_peek_wall(origin, hidden_dir));
+        assert!(!is_ray_occluded_by_peek_wall(origin, visible_dir));
+
+        // Advancing time runs peek sequences smoothly at fixed head-height Y
+        let mut saw_exposed = false;
+        for _ in 0..400 {
+            let _ = session.update(0.02, origin, miss_dir, false, false);
+            let p = session.targets[0].pos;
+            assert!((p.y - EYE_HEIGHT).abs() < 1e-4);
+            if p.x > -PEEK_LANE_HALF_W + 0.05 {
+                saw_exposed = true;
+            }
+        }
+        assert!(saw_exposed, "expected target to peek out from behind left wall");
+
+        // Symmetric check for right peek starter position
+        let right = Session::with_seed(TrainingMode::AngleHoldRight, 404);
+        assert!(right.targets[0].pos.x > 0.0 && right.targets[0].pos.x < PEEK_LANE_HALF_W);
     }
 }

@@ -31,12 +31,13 @@ Lite Aim chỉ dùng phần Primary tĩnh. Mã có ADS hoặc Sniper vẫn dán 
   - Ví dụ: `800 DPI @ 0.35` = `400 DPI @ 0.70` = `1400 DPI @ 0.20` = **`280 eDPI` / `46.65 cm/360`**.
   - FOV ngang mặc định **`103.0°`**, quy đổi FOV dọc chính xác theo tỷ lệ khung hình thực tế (`16:9` → **`70.53°` V-FOV**).
   - Hỗ trợ `high_dpi: true` để render nét 1:1 trên màn hình Windows scale `125% / 150%`.
-- **5 chế độ tập luyện (60 giây/hiệp):**
+- **6 chế độ tập luyện (60 giây/hiệp):**
   1. `Square Micro-flick` (3 mục tiêu **`r=0.06` / `~9.2 px` @ 1080p**, vùng bắn vuông siêu gọn `0.86 × 0.86 m`)
   2. `Horizontal Headshot Flick` (3 mục tiêu **`r=0.06` / `~9.2 px` @ 1080p**, vùng ngang `15.1% W`, cố định `Y=1.7`)
   3. `Gridshot` (lưới `5×4`, 3 mục tiêu vừa `r=0.42`)
-  4. `Horizontal Micro-tracking` (1 mục tiêu **`~14.5 px` @ 1080p**, `r=0.095`, vùng ngang `12.7% W`, tick `100 Hz`)
-  5. `Freeform Micro-tracking` (1 mục tiêu **`~14.5 px` @ 1080p**, `r=0.095`, vùng hộp `11.9% W × 12.0% H`, tick `100 Hz`)
+  4. `Horizontal Micro-tracking` (1 mục tiêu **`~14.5 px` @ 1080p**, `r=0.095`, vùng ngang `12.7% W`; click 1 lần trúng mục tiêu để bắt đầu rồi chỉ cần giữ tâm trên mục tiêu liên tục, không cần giữ chuột, tick `100 Hz`)
+  5. `Angle Hold - Left Peek` (kê góc địch dạt từ vách trái — viền trái sáng, mục tiêu **`r=0.085` / `~13.0 px` @ 1080p** lộ từng phần từ sau vách che, tia đạn bị chắn bởi vách; đa dạng kiểu dạt: chạy cắt ngang, jiggle lấy info, nhử jiggle rồi dạt rộng, dạt dừng bắn rồi biến mất nếu phản ứng chậm, bước nhấp, đi bộ shift, Ferrari wide swing)
+  6. `Angle Hold - Right Peek` (kê góc địch dạt từ vách phải — viền phải sáng, đối xứng với bài 5)
 - **HUD tối giản & Fullscreen mặc định:** Khi đang tập chỉ hiển thị **Thời gian | Điểm | Độ chính xác** ở thanh nhỏ giữa trên cùng. Toàn bộ tùy chỉnh, thống kê và phím tắt nằm trong Menu (`ESC`).
 - **Start-on-First-Hit:** Mọi chế độ chỉ bắt đầu tính thời gian và điểm sau khi bắn trúng mục tiêu phát đầu tiên (bắn hụt trước khi bắt đầu không tính).
 - **Tùy chỉnh màu mục tiêu:** `Default` (Cyan) / `Yellow` / `Red` / `Purple` ngay trong Menu (`ESC`) hoặc phím `T`.
@@ -56,7 +57,7 @@ Lite Aim chỉ dùng phần Primary tĩnh. Mã có ADS hoặc Sniper vẫn dán 
 
 | Phím | Chức năng |
 |---|---|
-| `1` – `5` | Chuyển nhanh giữa 5 mode luyện tập |
+| `1` – `6` | Chuyển nhanh giữa 6 mode luyện tập |
 | `Up` / `Down` | Tăng / giảm Sensitivity (`±0.01`, tối đa 2 chữ số thập phân) |
 | `Shift` + `Up` / `Down` | Tăng / giảm nhanh Sensitivity (`±0.05`) |
 | `Left` / `Right` | Giảm / tăng Mouse DPI (`±100`, để tính đúng `eDPI` & `cm/360`) |
