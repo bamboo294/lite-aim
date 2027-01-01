@@ -4,8 +4,10 @@ use macroquad::prelude::{
 };
 
 use crate::config::{AppConfig, CrosshairStyle, TargetColor};
+use crate::crosshair::Crosshair;
 use crate::modes::{RoundState, Session};
 use crate::storage::ModeStats;
+use crate::view::View;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PauseAction {
@@ -15,6 +17,8 @@ pub enum PauseAction {
     Hibernate,
     Quit,
     SetColor(TargetColor),
+    EditCrosshair,
+    ToggleStretch,
 }
 
 #[derive(Clone, Copy)]
@@ -35,7 +39,7 @@ fn pause_panel_rect() -> ButtonRect {
     let w = screen_width();
     let h = screen_height();
     let panel_w = 640.0;
-    let panel_h = 330.0;
+    let panel_h = 378.0;
     ButtonRect {
         x: (w - panel_w) * 0.5,
         y: (h - panel_h) * 0.5,
@@ -90,8 +94,17 @@ fn color_swatch_buttons(panel: ButtonRect) -> [(TargetColor, ButtonRect); 4] {
     ]
 }
 
+fn settings_buttons(panel: ButtonRect) -> [ButtonRect; 2] {
+    [28., 327.].map(|offset| ButtonRect {
+        x: panel.x + offset,
+        y: panel.y + 193.,
+        w: 285.,
+        h: 34.,
+    })
+}
+
 fn pause_action_buttons(panel: ButtonRect) -> (ButtonRect, ButtonRect, ButtonRect) {
-    let btn_y = panel.y + 264.0;
+    let btn_y = panel.y + 312.0;
     let btn_h = 38.0;
     let gap = 14.0;
     let side_pad = 28.0;
@@ -120,6 +133,13 @@ fn pause_action_buttons(panel: ButtonRect) -> (ButtonRect, ButtonRect, ButtonRec
 
 pub fn hit_test_pause_menu(mx: f32, my: f32) -> PauseAction {
     let panel = pause_panel_rect();
+    let [edit, stretch] = settings_buttons(panel);
+    if edit.contains(mx, my) {
+        return PauseAction::EditCrosshair;
+    }
+    if stretch.contains(mx, my) {
+        return PauseAction::ToggleStretch;
+    }
     for (color, rect) in color_swatch_buttons(panel) {
         if rect.contains(mx, my) {
             return PauseAction::SetColor(color);
@@ -195,11 +215,27 @@ fn draw_button(
     draw_text(label, rect.x + text_offset_x, rect.y + 24.0, 16.0, WHITE);
 }
 
-pub fn draw_crosshair(show: bool, style: CrosshairStyle, hitmarker_timer: f32) {
-    let cx = screen_width() * 0.5;
-    let cy = screen_height() * 0.5;
+pub fn draw_custom(ch: &Crosshair, cx: f32, cy: f32, [sx, sy]: [f32; 2]) {
+    ch.paint(|[x, y, w, h], [r, g, b], alpha| {
+        draw_rectangle(
+            cx + x * sx,
+            cy + y * sy,
+            w * sx,
+            h * sy,
+            Color::from_rgba(r, g, b, (alpha * 255.).round() as u8),
+        );
+    });
+}
 
-    if show {
+// The reticle camera is centered on the shot ray, with one unit per render pixel.
+pub fn draw_crosshair(config: &AppConfig, custom: &Crosshair, hitmarker_timer: f32) {
+    let (cx, cy) = (0., 0.);
+    let style = config.crosshair_style;
+
+    if config.show_crosshair {
+        if style == CrosshairStyle::Custom {
+            draw_custom(custom, cx, cy, [1.; 2]);
+        }
         let outline = Color::from_rgba(0, 0, 0, 220);
         let fg = Color::from_rgba(60, 255, 130, 255);
 
@@ -247,7 +283,7 @@ pub fn draw_hud(
     raw_input_active: bool,
     polling_hz: u32,
     cursor_locked: bool,
-    vfov_deg: f32,
+    view: View,
 ) {
     let w = screen_width();
     let h = screen_height();
@@ -260,7 +296,14 @@ pub fn draw_hud(
         let py = 10.0;
 
         draw_rectangle(px, py, pill_w, pill_h, Color::from_rgba(12, 15, 20, 175));
-        draw_rectangle_lines(px, py, pill_w, pill_h, 1.0, Color::from_rgba(65, 80, 100, 130));
+        draw_rectangle_lines(
+            px,
+            py,
+            pill_w,
+            pill_h,
+            1.0,
+            Color::from_rgba(65, 80, 100, 130),
+        );
 
         let time_col = if session.state == RoundState::Active {
             Color::from_rgba(240, 248, 255, 255)
@@ -292,7 +335,7 @@ pub fn draw_hud(
     }
 
     // Round finished overlay
-    if session.state == RoundState::Finished {
+    if cursor_locked && session.state == RoundState::Finished {
         let panel_w = 400.0;
         let panel_h = 228.0;
         let px = (w - panel_w) * 0.5;
@@ -409,8 +452,8 @@ pub fn draw_hud(
             config.mouse_dpi,
             config.edpi(),
             config.cm_per_360(),
-            config.fov_x_deg,
-            vfov_deg
+            view.hfov_deg,
+            view.vfov.to_degrees()
         ),
         panel.x + 28.0,
         panel.y + 96.0,
@@ -470,23 +513,60 @@ pub fn draw_hud(
         };
 
         draw_rectangle(rect.x, rect.y, rect.w, rect.h, fill);
-        draw_rectangle_lines(rect.x, rect.y, rect.w, rect.h, if selected { 2.0 } else { 1.0 }, border);
-        draw_circle(rect.x + 17.0, rect.y + 15.0, 6.0, Color::from_rgba(r, g, b, 255));
+        draw_rectangle_lines(
+            rect.x,
+            rect.y,
+            rect.w,
+            rect.h,
+            if selected { 2.0 } else { 1.0 },
+            border,
+        );
+        draw_circle(
+            rect.x + 17.0,
+            rect.y + 15.0,
+            6.0,
+            Color::from_rgba(r, g, b, 255),
+        );
         draw_text(color.label(), rect.x + 30.0, rect.y + 20.0, 15.0, WHITE);
+    }
+
+    let [edit, stretch] = settings_buttons(panel);
+    let label = if config.true_stretch {
+        "True Stretch 1600x1080   ON"
+    } else {
+        "True Stretch 1600x1080   OFF"
+    };
+    for (rect, text, active) in [
+        (edit, "Crosshair  /  Paste (Ctrl+V)", true),
+        (stretch, label, config.true_stretch),
+    ] {
+        draw_button(
+            rect,
+            text,
+            39.,
+            if active {
+                Color::from_rgba(0, 215, 255, 235)
+            } else {
+                Color::from_rgba(90, 115, 140, 220)
+            },
+            Color::from_rgba(20, 36, 50, 245),
+            Color::from_rgba(30, 65, 85, 255),
+            rect.contains(mx, my),
+        );
     }
 
     // Compact hotkey legend inside Menu only
     draw_text(
         "[1-5] Mode   |   [Up/Dn] Sens (+Shift 0.05)   |   [L/R] DPI   |   [T] Color   |   [R] Reset",
         panel.x + 28.0,
-        panel.y + 214.0,
+        panel.y + 262.0,
         14.0,
         Color::from_rgba(165, 180, 198, 235),
     );
     draw_text(
         "[C / Shift+C] Crosshair   |   [F] FPS Cap   |   [F11] Fullscreen   |   [M] Mute   |   [Ctrl+Q] Quit",
         panel.x + 28.0,
-        panel.y + 238.0,
+        panel.y + 286.0,
         14.0,
         Color::from_rgba(165, 180, 198, 235),
     );

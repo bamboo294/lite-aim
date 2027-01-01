@@ -2,6 +2,7 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use crate::crosshair::Crosshair;
 use serde::{Deserialize, Serialize};
 
 pub const VALORANT_HFOV_DEG: f32 = 103.0;
@@ -56,14 +57,16 @@ pub enum CrosshairStyle {
     Dot,
     Cross,
     DotCross,
+    Custom,
 }
 
 impl CrosshairStyle {
-    pub fn cycle(&mut self) {
+    pub fn cycle(&mut self, has_custom: bool) {
         *self = match self {
             CrosshairStyle::Dot => CrosshairStyle::Cross,
             CrosshairStyle::Cross => CrosshairStyle::DotCross,
-            CrosshairStyle::DotCross => CrosshairStyle::Dot,
+            CrosshairStyle::DotCross if has_custom => CrosshairStyle::Custom,
+            CrosshairStyle::DotCross | CrosshairStyle::Custom => CrosshairStyle::Dot,
         };
     }
 
@@ -72,6 +75,7 @@ impl CrosshairStyle {
             CrosshairStyle::Dot => "Dot",
             CrosshairStyle::Cross => "Cross",
             CrosshairStyle::DotCross => "Dot+Cross",
+            CrosshairStyle::Custom => "Custom",
         }
     }
 }
@@ -131,6 +135,8 @@ pub struct AppConfig {
     pub mouse_dpi: u32,
     pub show_crosshair: bool,
     pub crosshair_style: CrosshairStyle,
+    pub crosshair_code: Option<String>,
+    pub true_stretch: bool,
     pub target_color: TargetColor,
     pub fps_cap: FpsCap,
     pub fullscreen: bool,
@@ -145,6 +151,8 @@ impl Default for AppConfig {
             mouse_dpi: DEFAULT_MOUSE_DPI,
             show_crosshair: true,
             crosshair_style: CrosshairStyle::Dot,
+            crosshair_code: None,
+            true_stretch: false,
             target_color: TargetColor::Default,
             fps_cap: FpsCap::Uncapped,
             fullscreen: true,
@@ -164,7 +172,23 @@ pub fn config_file_path() -> PathBuf {
 }
 
 impl AppConfig {
+    pub fn custom_crosshair(&self) -> Option<Crosshair> {
+        self.crosshair_code.as_deref().and_then(Crosshair::parse)
+    }
+
+    pub fn apply_crosshair(&mut self, ch: Crosshair) {
+        self.crosshair_code = Some(ch.code());
+        self.crosshair_style = CrosshairStyle::Custom;
+        self.show_crosshair = true;
+    }
+
     pub fn sanitize(&mut self) {
+        if self.custom_crosshair().is_none() {
+            self.crosshair_code = None;
+            if self.crosshair_style == CrosshairStyle::Custom {
+                self.crosshair_style = CrosshairStyle::Dot;
+            }
+        }
         if !self.fov_x_deg.is_finite() {
             self.fov_x_deg = VALORANT_HFOV_DEG;
         }
@@ -245,7 +269,8 @@ impl AppConfig {
 
     /// Exact Valorant cm/360: `(360 * 2.54) / (DPI * sensitivity * 0.07)`.
     pub fn cm_per_360(&self) -> f64 {
-        (360.0 * 2.54) / (self.mouse_dpi as f64 * self.sensitivity as f64 * VALORANT_YAW_DEG_PER_COUNT)
+        (360.0 * 2.54)
+            / (self.mouse_dpi as f64 * self.sensitivity as f64 * VALORANT_YAW_DEG_PER_COUNT)
     }
 
     pub fn adjust_sensitivity(&mut self, delta: f32) {
@@ -319,7 +344,7 @@ mod tests {
         assert!((cfg.sensitivity - 0.41).abs() < 1e-5);
         cfg.adjust_dpi(400);
         assert_eq!(cfg.mouse_dpi, 1200);
-        cfg.crosshair_style.cycle();
+        cfg.crosshair_style.cycle(false);
         cfg.fps_cap.cycle();
         cfg.fullscreen = false;
         cfg.sound_enabled = false;
@@ -334,9 +359,20 @@ mod tests {
         assert!(!loaded.fullscreen);
         assert!(!loaded.sound_enabled);
 
+        let ch = Crosshair::parse("0;P;c;5;h;0;0l;3;1b;0").unwrap();
+        cfg.apply_crosshair(ch);
+        cfg.true_stretch = true;
+        cfg.save_to(&path).unwrap();
+        let loaded = AppConfig::load_from(&path);
+        assert_eq!(loaded.custom_crosshair(), Some(ch));
+        assert_eq!(loaded.crosshair_style, CrosshairStyle::Custom);
+        assert!(loaded.true_stretch);
+
         // 3-decimal input rounds cleanly to 2 decimal places
         fs::write(&path, r#"{"sensitivity": 0.356}"#).expect("write 3-dec sens");
         let rounded = AppConfig::load_from(&path);
+        assert!(!rounded.true_stretch);
+        assert!(rounded.crosshair_code.is_none());
         assert!((rounded.sensitivity - 0.36).abs() < 1e-5);
 
         // Corrupt JSON falls back cleanly to defaults

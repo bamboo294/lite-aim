@@ -3,14 +3,18 @@
 mod audio;
 mod camera;
 mod config;
+mod crosshair;
+mod editor;
 mod hud;
 mod modes;
 mod raw_input;
 mod storage;
+mod view;
 
 use std::f32::consts::{PI, TAU};
 use std::time::{Duration, Instant};
 
+use macroquad::camera::Camera2D;
 use macroquad::miniquad::conf::{Icon, Platform};
 use macroquad::prelude::{
     clear_background, draw_line_3d, draw_mesh, is_key_down, is_key_pressed, is_mouse_button_down,
@@ -18,10 +22,15 @@ use macroquad::prelude::{
     set_cursor_grab, set_default_camera, set_fullscreen, show_mouse, vec2, vec3, Color, Conf,
     KeyCode, Mesh, MouseButton, Vec3, Vertex,
 };
+use macroquad::texture::{
+    draw_texture_ex, render_target_ex, DrawTextureParams, RenderTargetParams,
+};
+use macroquad::window::screen_dpi_scale;
 
 use audio::AudioBank;
-use camera::{valorant_vfov_rad, FpsCamera};
+use camera::FpsCamera;
 use config::{AppConfig, SENS_STEP, SENS_STEP_FAST, TARGET_PLANE_Z};
+use editor::Editor;
 use hud::{draw_crosshair, draw_hibernating_overlay, draw_hud, hit_test_pause_menu, PauseAction};
 use modes::{Session, TrainingMode};
 use raw_input::{
@@ -29,6 +38,7 @@ use raw_input::{
     trim_process_working_set, RawInputEngine,
 };
 use storage::ScoreStore;
+use view::View;
 
 #[cfg(windows)]
 #[link(name = "winmm")]
@@ -154,7 +164,11 @@ impl SphereRenderer {
 
                 unit_positions.push(pos);
                 shades.push(shade);
-                vertices.push(Vertex::new2(pos, vec2(u, v), Color::new(1.0, 1.0, 1.0, 1.0)));
+                vertices.push(Vertex::new2(
+                    pos,
+                    vec2(u, v),
+                    Color::new(1.0, 1.0, 1.0, 1.0),
+                ));
             }
         }
 
@@ -297,6 +311,9 @@ async fn main() {
     let mut timer_guard = HighResTimerGuard::enable();
 
     let mut config = AppConfig::load();
+    let mut custom = config.custom_crosshair().unwrap_or_default();
+    let mut editor = None;
+    let mut stretch_target = None;
 
     let raw_input = RawInputEngine::start();
     let mut camera = FpsCamera::default();
@@ -380,6 +397,36 @@ async fn main() {
         let mut resumed_this_frame = false;
         let mut config_dirty = false;
 
+        // Keep all editor clicks and key presses out of gameplay and menu shortcuts.
+        if !cursor_locked && ctrl_held && is_key_pressed(KeyCode::V) && editor.is_none() {
+            editor = Some(Editor::new(custom));
+        }
+        if let Some(panel) = &mut editor {
+            clear_background(bg_color);
+            let view = View::new(
+                config.fov_x_deg,
+                screen_width(),
+                screen_height(),
+                screen_dpi_scale(),
+                config.true_stretch,
+            );
+            match panel.draw(ctrl_held, view) {
+                editor::Action::Editing => {}
+                editor::Action::Cancel => editor = None,
+                editor::Action::Apply(ch) => {
+                    custom = ch;
+                    config.apply_crosshair(ch);
+                    if let Err(err) = config.save() {
+                        eprintln!("warn: failed to save config.json: {err}");
+                    }
+                    editor = None;
+                }
+            }
+            pace_frame(frame_start, Some(90));
+            next_frame().await;
+            continue;
+        }
+
         if is_key_pressed(KeyCode::Escape) {
             cursor_locked = !cursor_locked;
             raw_input.set_capture(cursor_locked);
@@ -407,6 +454,11 @@ async fn main() {
                     }
                     PauseAction::SetColor(color) => {
                         config.target_color = color;
+                        config_dirty = true;
+                    }
+                    PauseAction::EditCrosshair => editor = Some(Editor::new(custom)),
+                    PauseAction::ToggleStretch => {
+                        config.true_stretch = !config.true_stretch;
                         config_dirty = true;
                     }
                     PauseAction::InsidePanel => {}
@@ -467,9 +519,11 @@ async fn main() {
         }
 
         // Crosshair toggle / style cycle (Shift+C)
-        if is_key_pressed(KeyCode::C) {
+        if !ctrl_held && is_key_pressed(KeyCode::C) {
             if shift_held {
-                config.crosshair_style.cycle();
+                config
+                    .crosshair_style
+                    .cycle(config.crosshair_code.is_some());
             } else {
                 config.show_crosshair = !config.show_crosshair;
             }
@@ -567,11 +621,33 @@ async fn main() {
         // Render 3D scene
         let sw = screen_width();
         let sh = screen_height();
-        let vfov_deg = valorant_vfov_rad(config.fov_x_deg, sw / sh.max(1.0)).to_degrees();
-
-        clear_background(bg_color);
-        let cam_3d = camera.to_macroquad_camera(config.fov_x_deg, sw, sh);
+        let view = View::new(
+            config.fov_x_deg,
+            sw,
+            sh,
+            screen_dpi_scale(),
+            config.true_stretch,
+        );
+        // The optional framebuffer is entirely local to the game. Window size
+        // and the Windows display mode stay unchanged.
+        if config.true_stretch {
+            stretch_target.get_or_insert_with(|| {
+                render_target_ex(
+                    view::WIDTH,
+                    view::HEIGHT,
+                    RenderTargetParams {
+                        depth: true,
+                        ..Default::default()
+                    },
+                )
+            });
+        } else {
+            stretch_target = None;
+        }
+        let mut cam_3d = camera.to_macroquad_camera(view);
+        cam_3d.render_target = stretch_target.clone();
         set_camera(&cam_3d);
+        clear_background(bg_color);
 
         draw_arena(session.mode);
         let base_rgb = config.target_color.rgb();
@@ -585,9 +661,37 @@ async fn main() {
             sphere.draw(target.pos, target.radius, rgb);
         }
 
-        // Render 2D HUD & crosshair
+        // Center the reticle in the same buffer as the arena. Macroquad flips
+        // the 2D Y axis for render textures, while the 3D projection does not.
+        let zoom = if config.true_stretch {
+            vec2(2. / view::WIDTH as f32, -2. / view::HEIGHT as f32)
+        } else {
+            vec2(
+                2. * view.pixel[0] / sw.max(1.),
+                2. * view.pixel[1] / sh.max(1.),
+            )
+        };
+        set_camera(&Camera2D {
+            zoom,
+            render_target: stretch_target.clone(),
+            ..Default::default()
+        });
+        draw_crosshair(&config, &custom, hitmarker_timer);
         set_default_camera();
-        draw_crosshair(config.show_crosshair, config.crosshair_style, hitmarker_timer);
+        if let Some(rt) = &stretch_target {
+            draw_texture_ex(
+                &rt.texture,
+                0.,
+                0.,
+                macroquad::prelude::WHITE,
+                DrawTextureParams {
+                    dest_size: Some(vec2(sw, sh)),
+                    flip_y: true,
+                    ..Default::default()
+                },
+            );
+        }
+        // Text and mouse hit testing remain in native window coordinates.
         draw_hud(
             &session,
             &config,
@@ -596,7 +700,7 @@ async fn main() {
             raw_input.is_active(),
             polling_hz,
             cursor_locked,
-            vfov_deg,
+            view,
         );
 
         pace_frame(frame_start, config.fps_cap.limit());

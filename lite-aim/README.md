@@ -1,5 +1,16 @@
 # lite-aim v1.0.0
 
+## Tùy chỉnh tâm và True Stretch
+
+1. Sao chép mã từ Valorant, ví dụ `0;P;c;5;h;0;0l;4;0o;2;0a;1;0f;0;1b;0`.
+2. Trong Lite Aim, nhấn `Esc` rồi `Ctrl+V` hoặc mở **Crosshair** và chọn **Paste code**. Mã sai sẽ báo lỗi và giữ nguyên bản xem trước.
+3. Chọn màu hoặc kéo thanh RGB. Chỉnh chấm giữa, viền, nét trong và nét ngoài. Cuộn chuột trên thanh trượt để chỉnh từng đơn vị. Bật **Split H / V** để tách chiều dài nét dọc và ngang. Bấm vùng xem trước để đổi nền.
+4. `Ctrl+C` sao chép mã Primary tĩnh. `Enter` lưu và bật tâm, `Esc` hủy chỉnh sửa. Trong game, `Shift+C` chuyển qua các mẫu có sẵn và mẫu Custom đã lưu.
+
+Lite Aim chỉ dùng phần Primary tĩnh. Mã có ADS hoặc Sniper vẫn dán được. Khi xuất mã, các phần đó và hiệu ứng giãn tâm do di chuyển hoặc bắn không được giữ lại.
+
+**True Stretch 1600x1080** mặc định tắt. Bật trong menu `Esc` để dựng cảnh 3D và tâm ở 1600×1080 rồi kéo đầy cửa sổ hoặc màn hình. Trên 1920×1080, hình rộng hơn 20% so với chế độ gốc. Menu và chữ vẫn theo độ phân giải cửa sổ. Tùy chọn này không đổi độ phân giải Windows, độ nhạy chuột hay DPI. Tâm và lựa chọn hiển thị được lưu trong `config.json` cạnh file chạy.
+
 Ứng dụng luyện aim 3D siêu nhẹ viết bằng Rust cho Windows, tối ưu cho máy cấu hình yếu (iGPU), sử dụng **toán học Sensitivity/FOV chuẩn Valorant** và **Win32 Raw Input (`WM_INPUT`) kiểu Aimlabs**.
 
 ---

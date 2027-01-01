@@ -1,5 +1,14 @@
 # lite-aim v1.0.0
 
+## Bản tùy chỉnh trên PC
+
+Nhấp đúp `Chay-Lite-Aim.cmd` để build và mở bản mới. Lần đầu cần Rust/Cargo, công cụ build Windows và kết nối crates.io. Các lần sau mở trực tiếp `lite-aim-custom.exe`. File `lite-aim.exe` và các liên kết tải v1.0.0 bên dưới vẫn là bản gốc.
+
+- **Tâm Valorant** — Sao chép mã, nhấn `Esc` trong Lite Aim rồi `Ctrl+V`. Xem trước và nhấn `Enter` để áp dụng. Nhấn `Esc` để hủy.
+- **True Stretch** — Trong menu `Esc`, bấm `True Stretch 1600x1080` để bật hoặc tắt. Chỉ thay đổi độ phân giải dựng hình của game. Windows vẫn dùng độ phân giải hiện tại.
+
+Xem [hướng dẫn chỉnh tâm](lite-aim/README.md#tùy-chỉnh-tâm-và-true-stretch).
+
 Ứng dụng luyện aim 3D siêu nhẹ bằng Rust cho Windows, tối ưu cho máy cấu hình yếu (iGPU), sử dụng **Sensitivity & FOV chuẩn Valorant**, **Win32 Raw Input (`WM_INPUT`) kiểu Aimlabs**, và chế độ ngủ đông **Eco Sleep** tiết kiệm RAM/CPU.
 
 ## Tải về dùng ngay (Windows x64)

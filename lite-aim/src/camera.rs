@@ -2,13 +2,7 @@ use macroquad::prelude::{vec3, Camera3D, Projection, Vec3};
 
 use crate::config::{EYE_HEIGHT, VALORANT_YAW_DEG_PER_COUNT};
 
-/// Converts a Valorant horizontal FOV (in degrees, e.g. `103.0` on 16:9)
-/// to vertical FOV (in radians) using double-precision trigonometry.
-pub fn valorant_vfov_rad(fov_x_deg: f32, aspect: f32) -> f32 {
-    let half_x_rad = (fov_x_deg as f64).to_radians() * 0.5;
-    let safe_aspect = (aspect.max(0.1)) as f64;
-    (2.0 * (half_x_rad.tan() / safe_aspect).atan()) as f32
-}
+use crate::view::View;
 
 #[derive(Debug, Clone)]
 pub struct FpsCamera {
@@ -53,15 +47,13 @@ impl FpsCamera {
         self.pitch_deg = 0.0;
     }
 
-    pub fn to_macroquad_camera(&self, fov_x_deg: f32, width: f32, height: f32) -> Camera3D {
-        let safe_height = height.max(1.0);
-        let aspect = width.max(1.0) / safe_height;
+    pub fn to_macroquad_camera(&self, view: View) -> Camera3D {
         Camera3D {
             position: self.position,
             target: self.position + self.forward(),
             up: Vec3::Y,
-            fovy: valorant_vfov_rad(fov_x_deg, aspect),
-            aspect: Some(aspect),
+            fovy: view.vfov,
+            aspect: Some(view.aspect),
             projection: Projection::Perspective,
             z_near: 0.05,
             z_far: 100.0,
@@ -99,7 +91,7 @@ mod tests {
 
     #[test]
     fn valorant_fov_103_at_16_9_is_exact() {
-        let fov_y_deg = valorant_vfov_rad(103.0, 16.0 / 9.0).to_degrees();
+        let fov_y_deg = crate::view::valorant_vfov_rad(103.0, 16.0 / 9.0).to_degrees();
         assert!((fov_y_deg - 70.53278).abs() < 0.001, "got {fov_y_deg}");
     }
 
